@@ -258,6 +258,10 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
     _snackbarEvents.tryEmit("Sent /whois $nick (check Status console)")
   }
 
+  fun clearAway(serverId: Long) {
+    connectionManager.clearAway(serverId)
+  }
+
   fun toggleBufferMute(serverId: Long, bufferKey: String, displayName: String) {
     viewModelScope.launch {
       val muted = repository.toggleBufferMuted(serverId, bufferKey, displayName)

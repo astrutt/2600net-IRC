@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.scuttleirc.k4x9mw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "0.08"
+    versionCode = 9
+    versionName = "9.0"
 
     (project.findProperty("appVersionName") as? String)
       ?.trim()

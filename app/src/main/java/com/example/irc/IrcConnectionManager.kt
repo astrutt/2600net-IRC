@@ -546,10 +546,7 @@ class IrcConnectionManager(
       }
 
       "away" -> {
-        val awayMsg = args.ifBlank {
-          profile?.customAwayMessage?.takeIf { it.isNotBlank() } ?: cachedSettings.defaultAwayMessage
-        }
-        session?.sendRaw("AWAY :$awayMsg")
+        session?.sendRaw(formatAwayRawCommand(args))
       }
 
       "back" -> {
@@ -1201,6 +1198,11 @@ class IrcConnectionManager(
 
   companion object {
     private const val MAX_EPHEMERAL_BUFFER_LINES = 600
+
+    internal fun formatAwayRawCommand(args: String): String {
+      val trimmed = args.trim()
+      return if (trimmed.isEmpty()) "AWAY" else "AWAY :$trimmed"
+    }
   }
 
   private fun ensureBufferExists(
@@ -1241,6 +1243,12 @@ class IrcConnectionManager(
     }
     runCatching {
       ContextCompat.startForegroundService(appContext, intent)
+    }
+  }
+
+  fun clearAway(serverId: Long) {
+    scope.launch {
+      sessions[serverId]?.sendRaw("AWAY")
     }
   }
 

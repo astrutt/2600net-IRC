@@ -3,6 +3,7 @@ package com.example
 import androidx.compose.ui.graphics.Color
 import com.example.data.db.ServerProfileEntity
 import com.example.irc.ChannelUser
+import com.example.irc.IrcConnectionManager
 import com.example.irc.IrcProtocolParser
 import com.example.irc.MircFormatting
 import org.junit.Assert.assertEquals
@@ -77,5 +78,13 @@ class IrcProtocolTest {
       listOf("##2600" to null, "#secret" to "mykey", "#help" to null),
       profile.parsedAutoJoinChannels()
     )
+  }
+
+  @Test
+  fun awayCommandMatchesStandardIrcBehavior() {
+    assertEquals("AWAY", IrcConnectionManager.formatAwayRawCommand(""))
+    assertEquals("AWAY", IrcConnectionManager.formatAwayRawCommand("   "))
+    assertEquals("AWAY :Grabbing coffee", IrcConnectionManager.formatAwayRawCommand("Grabbing coffee"))
+    assertEquals("AWAY :BRB", IrcConnectionManager.formatAwayRawCommand("  BRB  "))
   }
 }

@@ -751,6 +751,14 @@ class IrcServerSession(
         logStatus(p.id, MessageType.SYSTEM, msg.trailing.ifBlank { "You are now marked as away." })
       }
 
+      "AWAY" -> {
+        val who = msg.senderNick
+        if (who != null && who.equals(currentNick, ignoreCase = true)) {
+          val reason = msg.trailing.trim()
+          callbacks.onAwayStateChanged(p.id, isAway = reason.isNotEmpty(), awayMessage = reason)
+        }
+      }
+
       "301" -> {
         // RPL_AWAY
         val who = msg.params.getOrNull(1) ?: ""

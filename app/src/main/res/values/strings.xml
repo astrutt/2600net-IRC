@@ -37,6 +37,7 @@
     <string name="cd_delete_paste">Delete paste</string>
     <string name="cd_clear_paste_description">Clear description</string>
     <string name="cd_server_ping">Server ping %1$s</string>
+    <string name="cd_clear_away">Away status active. Tap to clear away</string>
     <string name="notif_channel_service_name">IRC Persistent Connection</string>
     <string name="notif_channel_service_desc">Keeps active IRC server connections alive in the background</string>
     <string name="notif_channel_mentions_name">Mentions &amp; Direct Messages</string>

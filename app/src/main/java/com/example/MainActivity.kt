@@ -170,6 +170,7 @@ private fun ScuttleIrcRoot(
         onOpenNetworks = { viewModel.navigateTo(AppDestination.Networks) },
         onEditServer = { serverId -> viewModel.navigateTo(AppDestination.ServerEditor(serverId = serverId)) },
         onOpenSettings = { viewModel.navigateTo(AppDestination.Settings) },
+        onClearAway = viewModel::clearAway,
         onRequestNotificationPermission = requestNotifications
       )
     }

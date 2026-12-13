@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Group
@@ -81,6 +82,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -202,6 +204,7 @@ fun ChatWorkspaceScreen(
   onOpenNetworks: () -> Unit,
   onEditServer: (Long) -> Unit,
   onOpenSettings: () -> Unit,
+  onClearAway: (Long) -> Unit,
   onRequestNotificationPermission: () -> Unit
 ) {
   val colors = ScuttleTheme.colors
@@ -356,6 +359,7 @@ fun ChatWorkspaceScreen(
         onOpenJoinDialog = { activeServer?.let { joinDialogServer = it } },
         onEditServer = onEditServer,
         onToggleMute = onToggleMute,
+        onClearAway = onClearAway,
         onOpenLoggingSheet = { showLoggingSheet = true },
         onOpenUsers = { showUsersSheet = true },
         onSendMessage = {
@@ -581,6 +585,7 @@ private fun WorkspaceScaffold(
   onOpenJoinDialog: () -> Unit,
   onEditServer: (Long) -> Unit,
   onToggleMute: (Long, String, String) -> Unit,
+  onClearAway: (Long) -> Unit,
   onOpenLoggingSheet: () -> Unit,
   onOpenUsers: () -> Unit,
   onSendMessage: () -> Unit,
@@ -697,17 +702,6 @@ private fun WorkspaceScaffold(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
               )
-              if (activeRuntime?.isAway == true) {
-                Spacer(modifier = Modifier.width(6.dp))
-                Surface(color = colors.mentionContainer, shape = RoundedCornerShape(4.dp)) {
-                  Text(
-                    text = "AWAY",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.mention,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                  )
-                }
-              }
             }
             if (activeServer != null) {
               Row(verticalAlignment = Alignment.CenterVertically) {
@@ -738,6 +732,41 @@ private fun WorkspaceScaffold(
           }
         },
         actions = {
+          if (activeRuntime?.isAway == true && activeServer != null) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onClearAway(activeServer.id) }
+                .testTag("chat_top_bar_away_badge")
+            ) {
+              Surface(
+                color = colors.mentionContainer,
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, colors.mention.copy(alpha = 0.5f))
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                  Text(
+                    text = "AWAY",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.mention
+                  )
+                  Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.cd_clear_away),
+                    tint = colors.mention,
+                    modifier = Modifier.size(11.dp)
+                  )
+                }
+              }
+            }
+          }
           if (activeServer != null && activeBufferState != null) {
             IconButton(
               onClick = onOpenLoggingSheet,
