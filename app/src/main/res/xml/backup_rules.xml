@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude local Room SQLite database and wrapped encryption key store -->
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="scuttle_irc_wrapped_keys.xml" />
+</full-backup-content>

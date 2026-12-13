@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude local Room SQLite database and wrapped encryption key store from Google Cloud Backup -->
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="scuttle_irc_wrapped_keys.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Exclude local Room SQLite database and wrapped encryption key store from device-to-device transfer -->
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="scuttle_irc_wrapped_keys.xml" />
+    </device-transfer>
+</data-extraction-rules>

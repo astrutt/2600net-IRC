@@ -1,0 +1,6 @@
+{
+  "name": "2600net IRC",
+  "description": "Multi-server Android IRC client with SSL/TLS, SASL and NickServ auth, CTCP, mIRC colors, local Room logging with export, and background notifications, pre-configured with 2600net.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
