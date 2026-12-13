@@ -161,8 +161,13 @@ class CtcpEngineTest {
     assertTrue(sourcePayload.contains("2600net IRC"))
     assertTrue(sourcePayload.contains("https://scuttled.net"))
 
-    // Verify blank or legacy 1.0 VERSION falls back to synced v0.08 default pointing to scuttled.net
-    assertEquals("v0.08", AppVersionInfo.displayVersion)
+    // Verify blank or legacy 1.0 VERSION falls back to synced AppVersionInfo default pointing to scuttled.net
+    assertTrue(AppVersionInfo.displayVersion.startsWith("v"))
+    assertEquals("v${BuildConfig.VERSION_NAME.removePrefix("v")}", AppVersionInfo.displayVersion)
+    val expectedDefaultReply = "\u0001VERSION ${AppVersionInfo.defaultCtcpVersionReply}\u0001"
+    assertTrue(expectedDefaultReply.contains(AppVersionInfo.displayVersion))
+    assertTrue(expectedDefaultReply.contains("https://scuttled.net"))
+
     val defaultVersion = engine.handleIncomingRequest(
       serverId = 1L,
       senderNick = "alice",
@@ -174,7 +179,7 @@ class CtcpEngineTest {
     )
     assertTrue(defaultVersion is IncomingCtcpDecision.Reply)
     assertEquals(
-      "\u0001VERSION 2600net IRC v0.08 (Android) — https://scuttled.net\u0001",
+      expectedDefaultReply,
       (defaultVersion as IncomingCtcpDecision.Reply).noticePayload
     )
 
@@ -189,7 +194,7 @@ class CtcpEngineTest {
     )
     assertTrue(upgradedLegacyVersion is IncomingCtcpDecision.Reply)
     assertEquals(
-      "\u0001VERSION 2600net IRC v0.08 (Android) — https://scuttled.net\u0001",
+      expectedDefaultReply,
       (upgradedLegacyVersion as IncomingCtcpDecision.Reply).noticePayload
     )
 

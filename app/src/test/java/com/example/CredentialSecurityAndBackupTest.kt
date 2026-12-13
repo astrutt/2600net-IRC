@@ -87,9 +87,9 @@ class CredentialSecurityAndBackupTest {
     assertEquals("", cipherB.decrypt(encryptedByA))
 
     // Tampered ciphertext fails GCM authentication and returns empty string gracefully
-    val lastChar = encryptedByA.last()
-    val flipped = if (lastChar == 'A') 'B' else 'A'
-    val tampered = encryptedByA.dropLast(1) + flipped
+    val tamperIdx = encryptedByA.length - 4
+    val flipped = if (encryptedByA[tamperIdx] == 'A') 'B' else 'A'
+    val tampered = encryptedByA.substring(0, tamperIdx) + flipped + encryptedByA.substring(tamperIdx + 1)
     assertEquals("", cipherA.decrypt(tampered))
   }
 

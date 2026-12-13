@@ -145,6 +145,79 @@ object IrcTlsHelper {
     throw lastError ?: IOException("Unable to connect to $host:$port")
   }
 
+  internal enum class TlsHandshakeProfile(
+    val sendSni: Boolean,
+    val expandCompatCiphers: Boolean
+  ) {
+    MODERN(sendSni = true, expandCompatCiphers = false),
+    TLS12_COMPAT(sendSni = true, expandCompatCiphers = true),
+    TLS12_NO_SNI(sendSni = false, expandCompatCiphers = true)
+  }
+
+  private val INSECURE_CIPHER_TOKENS = listOf(
+    "NULL",
+    "EXPORT",
+    "ANON",
+    "RC4",
+    "DES",
+    "MD5",
+    "ADH",
+    "AECDH",
+    "PSK",
+    "SRP",
+    "KRB5",
+    "SSL_",
+    "SCSV"
+  )
+
+  private val TLS13_ONLY_CIPHER_PREFIXES = listOf(
+    "TLS_AES_",
+    "TLS_CHACHA20_POLY1305_"
+  )
+
+  internal fun selectProtocols(
+    supported: Set<String>,
+    profile: TlsHandshakeProfile
+  ): List<String> {
+    return when (profile) {
+      TlsHandshakeProfile.MODERN ->
+        listOf("TLSv1.3", "TLSv1.2").filter { it in supported }
+      TlsHandshakeProfile.TLS12_COMPAT,
+      TlsHandshakeProfile.TLS12_NO_SNI ->
+        // Never request TLSv1 / TLSv1.1: blocked on Android 15+ (API 35+) and insecure
+        listOf("TLSv1.2").filter { it in supported }
+    }
+  }
+
+  internal fun filterSafeCompatCipherSuites(
+    supported: Array<String>,
+    enabledDefaults: Array<String>
+  ): List<String> {
+    fun isTls13Only(suite: String): Boolean =
+      TLS13_ONLY_CIPHER_PREFIXES.any { suite.startsWith(it, ignoreCase = true) }
+
+    fun isSafeCompat(suite: String): Boolean {
+      val upper = suite.uppercase(Locale.US)
+      if (isTls13Only(upper)) return false
+      return INSECURE_CIPHER_TOKENS.none { upper.contains(it) }
+    }
+
+    val ordered = LinkedHashSet<String>()
+    // Keep OS-preferred TLS 1.2 defaults first
+    for (suite in enabledDefaults) {
+      if (isSafeCompat(suite)) {
+        ordered.add(suite)
+      }
+    }
+    // Append remaining safe TLS 1.2 cipher suites (e.g., RSA/ECDSA GCM & CBC suites for older IRCds)
+    for (suite in supported) {
+      if (isSafeCompat(suite)) {
+        ordered.add(suite)
+      }
+    }
+    return ordered.toList()
+  }
+
   fun createConnectedTlsSocket(
     host: String,
     port: Int,
@@ -152,37 +225,37 @@ object IrcTlsHelper {
   ): TlsConnectionResult {
     val addresses = resolveAddressesPreferIpv4(host)
     var lastError: Exception? = null
+    val profiles = if (isIpLiteral(host)) {
+      listOf(TlsHandshakeProfile.MODERN, TlsHandshakeProfile.TLS12_NO_SNI)
+    } else {
+      listOf(
+        TlsHandshakeProfile.MODERN,
+        TlsHandshakeProfile.TLS12_COMPAT,
+        TlsHandshakeProfile.TLS12_NO_SNI
+      )
+    }
 
     for (addr in addresses) {
-      // Attempt 1: Modern TLS (TLSv1.3 + TLSv1.2)
-      try {
-        return performHandshakeOnAddress(
-          addr = addr,
-          host = host,
-          port = port,
-          pinnedCertSha256 = pinnedCertSha256,
-          tls12FallbackOnly = false
-        )
-      } catch (certEx: TlsUntrustedCertificateException) {
-        // Don't fall back or keep trying other IPs on cert validation error—prompt user immediately
-        throw certEx
-      } catch (sslEx: SSLException) {
-        // Attempt 2: Automatic TLS 1.2 fallback for older IRCds that reject TLS 1.3 ClientHello extensions
+      for (profile in profiles) {
         try {
           return performHandshakeOnAddress(
             addr = addr,
             host = host,
             port = port,
             pinnedCertSha256 = pinnedCertSha256,
-            tls12FallbackOnly = true
+            profile = profile
           )
-        } catch (certEx2: TlsUntrustedCertificateException) {
-          throw certEx2
-        } catch (fallbackEx: Exception) {
+        } catch (certEx: TlsUntrustedCertificateException) {
+          // Don't fall back or try other IPs on cert validation error—prompt user immediately
+          throw certEx
+        } catch (sslEx: SSLException) {
           lastError = sslEx
+          // Continue down the TLS compatibility ladder on this IP
+        } catch (ioEx: Exception) {
+          lastError = ioEx
+          // Non-TLS network failure (timeout/refused/unreachable): skip remaining TLS tiers on this IP
+          break
         }
-      } catch (ioEx: Exception) {
-        lastError = ioEx
       }
     }
 
@@ -194,7 +267,7 @@ object IrcTlsHelper {
     host: String,
     port: Int,
     pinnedCertSha256: String?,
-    tls12FallbackOnly: Boolean
+    profile: TlsHandshakeProfile
   ): TlsConnectionResult {
     val pinnedBytes = parseFingerprintBytes(pinnedCertSha256)
     val normalizedPin = pinnedBytes?.let(::formatFingerprint)
@@ -212,28 +285,41 @@ object IrcTlsHelper {
     sslContext.init(null, arrayOf(trustManager), SecureRandom())
     val factory = sslContext.socketFactory
 
-    val sslSocket = factory.createSocket() as SSLSocket
+    val plainSocket = Socket()
+    var sslSocket: SSLSocket? = null
     try {
-      sslSocket.keepAlive = true
-      sslSocket.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
-      sslSocket.soTimeout = HANDSHAKE_TIMEOUT_MS
+      plainSocket.keepAlive = true
+      plainSocket.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
+      plainSocket.soTimeout = HANDSHAKE_TIMEOUT_MS
+
+      // Pass real hostname when sending SNI so Conscrypt sets peerHost cleanly;
+      // pass IP literal on no-SNI fallback so Conscrypt omits the SNI extension completely.
+      val socketPeerHost = if (profile.sendSni && !isIpLiteral(host) && host.isNotBlank()) {
+        host
+      } else {
+        addr.hostAddress ?: host
+      }
+      val wrapped = factory.createSocket(plainSocket, socketPeerHost, port, true) as SSLSocket
+      sslSocket = wrapped
+      wrapped.soTimeout = HANDSHAKE_TIMEOUT_MS
 
       configureSocketParameters(
-        sslSocket = sslSocket,
+        sslSocket = wrapped,
         host = host,
-        verifyHostname = pinnedBytes == null,
-        tls12FallbackOnly = tls12FallbackOnly
+        verifyHostnameInHandshake = pinnedBytes == null && profile.sendSni,
+        profile = profile
       )
 
-      sslSocket.startHandshake()
+      wrapped.startHandshake()
 
-      val session = sslSocket.session
+      val session = wrapped.session
       val peerX509 = extractPeerCert(session, capturedChain[0])
-      // Secondary hostname verification in strict CA mode (when not using an explicit leaf-cert pin)
+      // Always enforce hostname verification against the real host in strict CA mode
+      // (including on the no-SNI fallback tier)
       if (!matchedPinned[0]) {
         val verified = HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
         if (!verified) {
-          runCatching { sslSocket.close() }
+          runCatching { wrapped.close() }
           throw TlsUntrustedCertificateException(
             reason = "Certificate hostname does not match $host",
             certInfo = peerX509?.let(::extractCertInfo),
@@ -242,19 +328,19 @@ object IrcTlsHelper {
         }
       }
 
-      sslSocket.soTimeout = READ_TIMEOUT_MS
+      wrapped.soTimeout = READ_TIMEOUT_MS
       return TlsConnectionResult(
-        socket = sslSocket,
+        socket = wrapped,
         protocol = session.protocol ?: "TLS",
         cipherSuite = session.cipherSuite ?: "unknown",
         peerCert = peerX509?.let(::extractCertInfo),
         usedPinnedCert = matchedPinned[0]
       )
     } catch (certEx: TlsUntrustedCertificateException) {
-      runCatching { sslSocket.close() }
+      runCatching { sslSocket?.close() ?: plainSocket.close() }
       throw certEx
     } catch (sslEx: SSLHandshakeException) {
-      runCatching { sslSocket.close() }
+      runCatching { sslSocket?.close() ?: plainSocket.close() }
       val peer = capturedChain[0]
       if (peer != null || isCertificateError(sslEx)) {
         val reason = if (normalizedPin != null && peer != null) {
@@ -271,7 +357,7 @@ object IrcTlsHelper {
       }
       throw sslEx
     } catch (sslEx: SSLException) {
-      runCatching { sslSocket.close() }
+      runCatching { sslSocket?.close() ?: plainSocket.close() }
       val peer = capturedChain[0]
       if (peer != null && isCertificateError(sslEx)) {
         val reason = if (normalizedPin != null) {
@@ -288,7 +374,7 @@ object IrcTlsHelper {
       }
       throw sslEx
     } catch (ex: Exception) {
-      runCatching { sslSocket.close() }
+      runCatching { sslSocket?.close() ?: plainSocket.close() }
       throw ex
     }
   }
@@ -296,27 +382,39 @@ object IrcTlsHelper {
   private fun configureSocketParameters(
     sslSocket: SSLSocket,
     host: String,
-    verifyHostname: Boolean,
-    tls12FallbackOnly: Boolean
+    verifyHostnameInHandshake: Boolean,
+    profile: TlsHandshakeProfile
   ) {
-    val supported = sslSocket.supportedProtocols.toSet()
-    val desiredProtocols = if (tls12FallbackOnly) {
-      listOf("TLSv1.2", "TLSv1.1", "TLSv1").filter { it in supported }
-    } else {
-      listOf("TLSv1.3", "TLSv1.2").filter { it in supported }
-    }
+    val desiredProtocols = selectProtocols(sslSocket.supportedProtocols.toSet(), profile)
     if (desiredProtocols.isNotEmpty()) {
       sslSocket.enabledProtocols = desiredProtocols.toTypedArray()
     }
 
+    if (profile.expandCompatCiphers) {
+      val compatCiphers = filterSafeCompatCipherSuites(
+        supported = sslSocket.supportedCipherSuites,
+        enabledDefaults = sslSocket.enabledCipherSuites
+      )
+      if (compatCiphers.isNotEmpty()) {
+        runCatching {
+          sslSocket.enabledCipherSuites = compatCiphers.toTypedArray()
+        }
+      }
+    }
+
     val params = sslSocket.sslParameters
-    if (!isIpLiteral(host) && host.isNotBlank()) {
+    if (profile.sendSni && !isIpLiteral(host) && host.isNotBlank()) {
       runCatching {
         params.serverNames = listOf(SNIHostName(host))
       }
+    } else if (!profile.sendSni) {
+      runCatching {
+        params.serverNames = emptyList()
+      }
     }
-    // Enforce endpoint hostname verification in strict CA mode
-    params.endpointIdentificationAlgorithm = if (verifyHostname) "HTTPS" else null
+    // Enforce endpoint hostname verification during handshake when peerHost matches real host;
+    // on no-SNI fallback, strict HostnameVerifier.verify(host, session) runs immediately post-handshake.
+    params.endpointIdentificationAlgorithm = if (verifyHostnameInHandshake) "HTTPS" else null
     sslSocket.sslParameters = params
   }
 

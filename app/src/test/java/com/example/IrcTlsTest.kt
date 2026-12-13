@@ -163,4 +163,132 @@ class IrcTlsTest {
       ksFile.delete()
     }
   }
+
+  @Test
+  fun selectProtocolsNeverIncludesDeprecatedTls10OrTls11() {
+    val allSupported = setOf("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3")
+
+    assertEquals(
+      listOf("TLSv1.3", "TLSv1.2"),
+      IrcTlsHelper.selectProtocols(allSupported, IrcTlsHelper.TlsHandshakeProfile.MODERN)
+    )
+    assertEquals(
+      listOf("TLSv1.2"),
+      IrcTlsHelper.selectProtocols(allSupported, IrcTlsHelper.TlsHandshakeProfile.TLS12_COMPAT)
+    )
+    assertEquals(
+      listOf("TLSv1.2"),
+      IrcTlsHelper.selectProtocols(allSupported, IrcTlsHelper.TlsHandshakeProfile.TLS12_NO_SNI)
+    )
+  }
+
+  @Test
+  fun filterSafeCompatCipherSuitesBlocksWeakCiphersAndKeepsTls12Compat() {
+    val defaults = arrayOf(
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_CHACHA20_POLY1305_SHA256",
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+    )
+    val supported = arrayOf(
+      "TLS_AES_256_GCM_SHA384",
+      "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+      "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+      "TLS_RSA_WITH_AES_256_GCM_SHA384",
+      "TLS_RSA_WITH_AES_128_CBC_SHA",
+      "TLS_RSA_WITH_NULL_SHA256",
+      "TLS_RSA_WITH_RC4_128_SHA",
+      "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+      "TLS_DH_anon_WITH_AES_128_GCM_SHA256",
+      "TLS_RSA_EXPORT_WITH_DES40_CBC_SHA",
+      "TLS_RSA_WITH_NULL_MD5",
+      "TLS_EMPTY_RENEGOTIATION_INFO_SCSV"
+    )
+
+    val filtered = IrcTlsHelper.filterSafeCompatCipherSuites(supported, defaults)
+
+    assertEquals(
+      listOf(
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+        "TLS_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_RSA_WITH_AES_128_CBC_SHA"
+      ),
+      filtered
+    )
+  }
+
+  @Test
+  fun tls12OnlyServerNegotiatesCleanlyWithPinnedCert() {
+    val ksFile = File.createTempFile("scuttle_tls12_ks", ".p12")
+    ksFile.delete()
+    try {
+      val genProc = ProcessBuilder(
+        "keytool", "-genkeypair",
+        "-alias", "ircserver",
+        "-keyalg", "RSA",
+        "-keysize", "2048",
+        "-validity", "7",
+        "-storetype", "PKCS12",
+        "-keystore", ksFile.absolutePath,
+        "-storepass", "changeit",
+        "-dname", "CN=irc.scuttled.net, O=2600net TLS12 Test"
+      ).redirectErrorStream(true).start()
+      assertEquals(0, genProc.waitFor())
+
+      val ks = KeyStore.getInstance("PKCS12")
+      ksFile.inputStream().use { ks.load(it, "changeit".toCharArray()) }
+      val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+      kmf.init(ks, "changeit".toCharArray())
+      val serverCtx = SSLContext.getInstance("TLS")
+      serverCtx.init(kmf.keyManagers, null, null)
+
+      val serverSocket = serverCtx.serverSocketFactory.createServerSocket(0) as SSLServerSocket
+      serverSocket.enabledProtocols = arrayOf("TLSv1.2")
+      val port = serverSocket.localPort
+
+      val serverThread = thread(start = true) {
+        while (!serverSocket.isClosed) {
+          val accepted = runCatching { serverSocket.accept() as javax.net.ssl.SSLSocket }.getOrNull() ?: break
+          thread(start = true) {
+            runCatching {
+              accepted.use { client ->
+                client.soTimeout = 5000
+                client.startHandshake()
+                val reader = BufferedReader(InputStreamReader(client.getInputStream()))
+                val writer = OutputStreamWriter(client.getOutputStream())
+                if (reader.readLine() != null) {
+                  writer.write(":irc.scuttled.net 001 testuser :Welcome over TLSv1.2\r\n")
+                  writer.flush()
+                }
+              }
+            }
+          }
+        }
+      }
+
+      val fingerprint = try {
+        IrcTlsHelper.createConnectedTlsSocket("127.0.0.1", port, pinnedCertSha256 = null)
+        fail("Expected TOFU challenge on self-signed cert")
+        ""
+      } catch (e: TlsUntrustedCertificateException) {
+        assertNotNull(e.certInfo)
+        e.certInfo!!.sha256Fingerprint
+      }
+
+      val connected = IrcTlsHelper.createConnectedTlsSocket("127.0.0.1", port, pinnedCertSha256 = fingerprint)
+      connected.socket.use { sock ->
+        assertEquals("TLSv1.2", connected.protocol)
+        val writer = OutputStreamWriter(sock.getOutputStream())
+        val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+        writer.write("NICK testuser\r\n")
+        writer.flush()
+        assertEquals(":irc.scuttled.net 001 testuser :Welcome over TLSv1.2", reader.readLine())
+      }
+
+      serverSocket.close()
+      serverThread.join(3000)
+    } finally {
+      ksFile.delete()
+    }
+  }
 }
