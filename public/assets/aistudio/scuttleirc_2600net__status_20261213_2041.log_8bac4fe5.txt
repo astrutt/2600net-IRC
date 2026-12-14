@@ -1,0 +1,53 @@
+# 2600net IRC v12.0 Log Export
+# Network: 2600net (irc.scuttled.net:6697)
+# Buffer: *status
+# Exported: 2026-12-13 20:42:00
+# Lines: 25
+
+[2026-12-13 20:39:32] [ERR] [TLS] 44.236.238.98:6697 · Tier 1 (Modern TLS 1.3/1.2): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x7209c5f500: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x722a8512c0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:39:32] [ERR] [TLS] 2406:da14:10dd:1702:9888:3797:67da:cdb9:6697 · TCP connect failed: ConnectException: failed to connect to irc.scuttled.net/2406:da14:10dd:1702:9888:3797:67da:cdb9 (port 6697) from /fe80::f86f:8bbe:ec58:6dc3 (port 35106) after 12000ms: isConnected failed: EHOSTUNREACH (No route to host) (isConnected failed: EHOSTUNREACH (No route to host))
+[2026-12-13 20:39:32] [ERR] [TLS] 2600:1f14:b65:f603:ccfa:af53:61de:e972:6697 · TCP connect failed: SocketTimeoutException: failed to connect to irc.scuttled.net/2600:1f14:b65:f603:ccfa:af53:61de:e972 (port 6697) from /fe80::f86f:8bbe:ec58:6dc3 (port 41172) after 12000ms
+[2026-12-13 20:39:32] [ERR] [TLS] 44.236.238.98:6697 · Tier 3 (TLS 1.2 Expanded): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x7209c5f500: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x722a8512c0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:39:32] [ERR] [TLS] 44.236.238.98:6697 · Tier 4 (TLS 1.2 No-SNI): SSLHandshakeException: Connection closed by peer
+[2026-12-13 20:39:32] [ERR] [TLS] 44.236.238.98:6697 · Tier 5 (Legacy TLS 1.2/1.1/1.0): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x7209c5f500: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x722a8512c0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:39:32] [ERR] Connection lost: SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x7209c5f500: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x722a8512c0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000)) (Handshake failed)
+[2026-12-13 20:39:38] *** Reconnecting to irc.scuttled.net:6697 (attempt #2)...
+[2026-12-13 20:40:04] [ERR] [TLS] 44.236.238.98:6697 · Tier 1 (Modern TLS 1.3/1.2): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589400: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c4734a0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:40:04] [ERR] [TLS] 2600:1f14:b65:f603:ccfa:af53:61de:e972:6697 · TCP connect failed: SocketTimeoutException: failed to connect to irc.scuttled.net/2600:1f14:b65:f603:ccfa:af53:61de:e972 (port 6697) from /fe80::f86f:8bbe:ec58:6dc3 (port 41190) after 12000ms
+[2026-12-13 20:40:04] [ERR] [TLS] 2406:da14:10dd:1702:9888:3797:67da:cdb9:6697 · TCP connect failed: ConnectException: failed to connect to irc.scuttled.net/2406:da14:10dd:1702:9888:3797:67da:cdb9 (port 6697) from /fe80::f86f:8bbe:ec58:6dc3 (port 35122) after 12000ms: isConnected failed: EHOSTUNREACH (No route to host) (isConnected failed: EHOSTUNREACH (No route to host))
+[2026-12-13 20:40:04] [ERR] [TLS] 44.236.238.98:6697 · Tier 3 (TLS 1.2 Expanded): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589400: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c4734a0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:40:04] [ERR] [TLS] 44.236.238.98:6697 · Tier 4 (TLS 1.2 No-SNI): SSLHandshakeException: Connection closed by peer
+[2026-12-13 20:40:04] [ERR] [TLS] 44.236.238.98:6697 · Tier 5 (Legacy TLS 1.2/1.1/1.0): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589400: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c4734a0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:40:04] [ERR] Connection lost: SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589400: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c4734a0:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000)) (Handshake failed)
+[2026-12-13 20:40:16] *** Reconnecting to irc.scuttled.net:6697 (attempt #3)...
+[2026-12-13 20:40:43] [ERR] [TLS] 44.236.238.98:6697 · Tier 1 (Modern TLS 1.3/1.2): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589e00: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c473500:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:40:43] [ERR] [TLS] 2600:1f14:b65:f603:ccfa:af53:61de:e972:6697 · TCP connect failed: SocketTimeoutException: failed to connect to irc.scuttled.net/2600:1f14:b65:f603:ccfa:af53:61de:e972 (port 6697) from /fe80::f86f:8bbe:ec58:6dc3 (port 41202) after 12000ms
+[2026-12-13 20:40:43] [ERR] [TLS] 2406:da14:10dd:1702:9888:3797:67da:cdb9:6697 · TCP connect failed: ConnectException: failed to connect to irc.scuttled.net/2406:da14:10dd:1702:9888:3797:67da:cdb9 (port 6697) from /fe80::f86f:8bbe:ec58:6dc3 (port 35134) after 12000ms: isConnected failed: EHOSTUNREACH (No route to host) (isConnected failed: EHOSTUNREACH (No route to host))
+[2026-12-13 20:40:44] [ERR] [TLS] 44.236.238.98:6697 · Tier 4 (TLS 1.2 No-SNI): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589e00: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c473500:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:40:44] [ERR] [TLS] 44.236.238.98:6697 · Tier 3 (TLS 1.2 Expanded): SSLHandshakeException: Handshake failed (SSL handshake aborted: ssl=0x720f589e00: Failure in SSL library, usually a protocol error
+error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:579 0x720c473500:0x00000001)
+error:1000009a:SSL routines:OPENSSL_internal:HANDSHAKE_FAILURE_ON_CLIENT_HELLO (external/boringssl/src/ssl/handshake_client.cc:893 0x72284f30c3:0x00000000))
+[2026-12-13 20:40:44] [ERR] [TLS] 44.236.238.98:6697 · Tier 5 (Legacy TLS 1.2/1.1/1.0): SSLHandshakeException: Connection closed by peer
+[2026-12-13 20:40:44] [ERR] Connection lost: SSLHandshakeException: Connection closed by peer (Connection closed by peer)
+[2026-12-13 20:41:08] *** Reconnecting to irc.scuttled.net:6697 (attempt #4)...
+[2026-12-13 20:41:19] *** Disconnected (2600net IRC — Leaving the network)

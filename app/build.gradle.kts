@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.scuttleirc.k4x9mw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "10.0"
+    versionCode = 13
+    versionName = "13.0"
 
     (project.findProperty("appVersionName") as? String)
       ?.trim()
@@ -80,6 +80,11 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  packaging {
+    resources {
+      excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+    }
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -136,6 +141,8 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.bouncycastle.bcprov)
+  implementation(libs.bouncycastle.bctls)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

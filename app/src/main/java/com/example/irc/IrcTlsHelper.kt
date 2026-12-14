@@ -1,18 +1,29 @@
 package com.example.irc
 
 import android.annotation.SuppressLint
+import android.os.Build
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.Provider
 import java.security.SecureRandom
+import java.security.cert.CertPathBuilderException
+import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Locale
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider
+import org.bouncycastle.tls.TlsException
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
@@ -54,19 +65,57 @@ class TlsUntrustedCertificateException(
   cause: Throwable? = null
 ) : IOException(reason, cause)
 
+class TlsHandshakeDiagnosticException(
+  message: String,
+  val diagnosticLines: List<String>,
+  cause: Throwable? = null
+) : IOException(message, cause)
+
 data class TlsConnectionResult(
   val socket: SSLSocket,
   val protocol: String,
   val cipherSuite: String,
   val peerCert: TlsCertInfo?,
-  val usedPinnedCert: Boolean = false
+  val usedPinnedCert: Boolean = false,
+  val resolvedIp: String = "",
+  val fallbackSummary: String? = null,
+  val providerName: String = ""
 )
 
 object IrcTlsHelper {
 
-  private const val CONNECT_TIMEOUT_MS = 12_000
+  internal const val CONNECT_TIMEOUT_MS = 10_000
+  internal const val SECONDARY_IPV6_CONNECT_TIMEOUT_MS = 4_000
   private const val HANDSHAKE_TIMEOUT_MS = 15_000
   private const val READ_TIMEOUT_MS = 180_000
+  internal const val SAME_IP_RETRY_PACING_MS = 1_500L
+  internal const val ANDROID_15_API_LEVEL = 35
+  internal const val ANDROID_10_API_LEVEL = 29
+
+  // Locally scoped Bouncy Castle JSSE provider (never registered globally in java.security.Security,
+  // avoiding any collision with Android's internal "BC" provider, KeyStore, or OkHttp).
+  internal val bundledBcJsseProvider: Provider? by lazy {
+    runCatching {
+      val bcProv = BouncyCastleProvider()
+      BouncyCastleJsseProvider(bcProv)
+    }.getOrNull()
+  }
+
+  internal fun shouldPreferBundledBcJsse(
+    osSupportedProtocols: Set<String>,
+    apiLevel: Int
+  ): Boolean {
+    if ("TLSv1.3" !in osSupportedProtocols) return true
+    return apiLevel in 1 until ANDROID_10_API_LEVEL
+  }
+
+  internal fun connectTimeoutForAddress(addr: InetAddress, hasIpv4: Boolean): Int {
+    return if (hasIpv4 && addr !is Inet4Address) {
+      SECONDARY_IPV6_CONNECT_TIMEOUT_MS
+    } else {
+      CONNECT_TIMEOUT_MS
+    }
+  }
 
   fun resolveAddressesPreferIpv4(host: String): List<InetAddress> {
     val all = InetAddress.getAllByName(host)
@@ -145,14 +194,55 @@ object IrcTlsHelper {
     throw lastError ?: IOException("Unable to connect to $host:$port")
   }
 
-  internal enum class TlsHandshakeProfile(
-    val sendSni: Boolean,
-    val expandCompatCiphers: Boolean
-  ) {
-    MODERN(sendSni = true, expandCompatCiphers = false),
-    TLS12_COMPAT(sendSni = true, expandCompatCiphers = true),
-    TLS12_NO_SNI(sendSni = false, expandCompatCiphers = true)
+  internal enum class TlsEngine(val tag: String) {
+    SYSTEM("System"),
+    BCJSSE("BCJSSE")
   }
+
+  internal data class TlsAttemptPlan(
+    val profile: TlsHandshakeProfile,
+    val engine: TlsEngine
+  )
+
+  internal enum class CipherMode {
+    OS_DEFAULT,
+    TLS12_COMPACT,
+    TLS12_EXPANDED
+  }
+
+  internal enum class TlsHandshakeProfile(
+    val label: String,
+    val sendSni: Boolean,
+    val cipherMode: CipherMode
+  ) {
+    MODERN(
+      label = "Tier 1 (Modern TLS 1.3/1.2)",
+      sendSni = true,
+      cipherMode = CipherMode.OS_DEFAULT
+    ),
+    TLS12_COMPACT(
+      label = "Tier 2 (TLS 1.2 Compact)",
+      sendSni = true,
+      cipherMode = CipherMode.TLS12_COMPACT
+    ),
+    TLS12_COMPAT(
+      label = "Tier 3 (TLS 1.2 Expanded)",
+      sendSni = true,
+      cipherMode = CipherMode.TLS12_EXPANDED
+    ),
+    TLS12_NO_SNI(
+      label = "Tier 4 (TLS 1.2 No-SNI)",
+      sendSni = false,
+      cipherMode = CipherMode.TLS12_EXPANDED
+    ),
+    LEGACY_TLS(
+      label = "Tier 5 (Legacy TLS 1.2/1.1/1.0)",
+      sendSni = false,
+      cipherMode = CipherMode.TLS12_EXPANDED
+    )
+  }
+
+  private class TcpConnectFailedException(cause: Exception) : IOException(cause.message, cause)
 
   private val INSECURE_CIPHER_TOKENS = listOf(
     "NULL",
@@ -167,13 +257,97 @@ object IrcTlsHelper {
     "SRP",
     "KRB5",
     "SSL_",
-    "SCSV"
+    // Exclude RFC 7507 anti-downgrade pseudo-suite while keeping RFC 5746 TLS_EMPTY_RENEGOTIATION_INFO_SCSV
+    "FALLBACK_SCSV"
   )
 
   private val TLS13_ONLY_CIPHER_PREFIXES = listOf(
     "TLS_AES_",
     "TLS_CHACHA20_POLY1305_"
   )
+
+  private fun isSafeTls12CipherSuite(suite: String): Boolean {
+    val upper = suite.uppercase(Locale.US)
+    if (TLS13_ONLY_CIPHER_PREFIXES.any { upper.startsWith(it) }) return false
+    return INSECURE_CIPHER_TOKENS.none { upper.contains(it) }
+  }
+
+  internal fun defaultAndroidApiLevel(): Int {
+    return runCatching { Build.VERSION.SDK_INT }.getOrDefault(0)
+  }
+
+  internal fun allowsLegacyTlsFallback(apiLevel: Int): Boolean {
+    return apiLevel < ANDROID_15_API_LEVEL
+  }
+
+  internal fun buildHandshakeProfiles(
+    host: String,
+    deviceSupportedProtocols: Set<String>,
+    apiLevel: Int = defaultAndroidApiLevel()
+  ): List<TlsHandshakeProfile> {
+    val profiles = mutableListOf(TlsHandshakeProfile.MODERN)
+    // Skip TLS12_COMPACT on Android 8-9 (devices without TLSv1.3) since MODERN already sends TLSv1.2 + OS defaults
+    if ("TLSv1.3" in deviceSupportedProtocols) {
+      profiles += TlsHandshakeProfile.TLS12_COMPACT
+    }
+    if (!isIpLiteral(host)) {
+      profiles += TlsHandshakeProfile.TLS12_COMPAT
+    }
+    profiles += TlsHandshakeProfile.TLS12_NO_SNI
+    // Restore TLS 1.1/1.0 last-resort fallback strictly on Android 8-14 (API < 35); never request on Android 15+
+    if (
+      allowsLegacyTlsFallback(apiLevel) &&
+      deviceSupportedProtocols.any { it == "TLSv1.1" || it == "TLSv1" }
+    ) {
+      profiles += TlsHandshakeProfile.LEGACY_TLS
+    }
+    return profiles
+  }
+
+  internal fun buildAttemptPlans(
+    host: String,
+    osSupportedProtocols: Set<String>,
+    bcSupportedProtocols: Set<String>,
+    apiLevel: Int = defaultAndroidApiLevel(),
+    bcAvailable: Boolean = bundledBcJsseProvider != null
+  ): List<TlsAttemptPlan> {
+    if (!bcAvailable) {
+      return buildHandshakeProfiles(host, osSupportedProtocols, apiLevel)
+        .map { TlsAttemptPlan(it, TlsEngine.SYSTEM) }
+    }
+
+    val preferBcFirst = shouldPreferBundledBcJsse(osSupportedProtocols, apiLevel)
+    val plans = mutableListOf<TlsAttemptPlan>()
+
+    if (preferBcFirst) {
+      // Android 8-9 (no OS TLS 1.3): lead with BCJSSE TLS 1.3/1.2 (ECDHE + DHE), then BCJSSE TLS 1.2,
+      // then System OS TLS 1.2 fallback, then BCJSSE Legacy (API < 35).
+      plans += TlsAttemptPlan(TlsHandshakeProfile.MODERN, TlsEngine.BCJSSE)
+      if (!isIpLiteral(host)) {
+        plans += TlsAttemptPlan(TlsHandshakeProfile.TLS12_COMPAT, TlsEngine.BCJSSE)
+      }
+      plans += TlsAttemptPlan(TlsHandshakeProfile.TLS12_NO_SNI, TlsEngine.BCJSSE)
+      plans += TlsAttemptPlan(TlsHandshakeProfile.MODERN, TlsEngine.SYSTEM)
+    } else {
+      // Android 10-16 (native OS TLS 1.3): keep fast native BoringSSL first, then immediately
+      // try BCJSSE Modern (TLS 1.3/1.2 with ECDHE + DHE) before TLS 1.2 compat & no-SNI tiers.
+      plans += TlsAttemptPlan(TlsHandshakeProfile.MODERN, TlsEngine.SYSTEM)
+      plans += TlsAttemptPlan(TlsHandshakeProfile.MODERN, TlsEngine.BCJSSE)
+      if (!isIpLiteral(host)) {
+        plans += TlsAttemptPlan(TlsHandshakeProfile.TLS12_COMPAT, TlsEngine.BCJSSE)
+      }
+      plans += TlsAttemptPlan(TlsHandshakeProfile.TLS12_NO_SNI, TlsEngine.BCJSSE)
+    }
+
+    if (
+      allowsLegacyTlsFallback(apiLevel) &&
+      bcSupportedProtocols.any { it == "TLSv1.1" || it == "TLSv1" }
+    ) {
+      plans += TlsAttemptPlan(TlsHandshakeProfile.LEGACY_TLS, TlsEngine.BCJSSE)
+    }
+
+    return plans
+  }
 
   internal fun selectProtocols(
     supported: Set<String>,
@@ -182,84 +356,203 @@ object IrcTlsHelper {
     return when (profile) {
       TlsHandshakeProfile.MODERN ->
         listOf("TLSv1.3", "TLSv1.2").filter { it in supported }
+      TlsHandshakeProfile.TLS12_COMPACT,
       TlsHandshakeProfile.TLS12_COMPAT,
       TlsHandshakeProfile.TLS12_NO_SNI ->
-        // Never request TLSv1 / TLSv1.1: blocked on Android 15+ (API 35+) and insecure
+        // Strict TLSv1.2 floor for all standard fallback tiers
         listOf("TLSv1.2").filter { it in supported }
+      TlsHandshakeProfile.LEGACY_TLS ->
+        // Last-resort Android 8-14 compatibility for older IRCd leaf nodes
+        listOf("TLSv1.2", "TLSv1.1", "TLSv1").filter { it in supported }
     }
   }
 
-  internal fun filterSafeCompatCipherSuites(
-    supported: Array<String>,
-    enabledDefaults: Array<String>
-  ): List<String> {
-    fun isTls13Only(suite: String): Boolean =
-      TLS13_ONLY_CIPHER_PREFIXES.any { suite.startsWith(it, ignoreCase = true) }
-
-    fun isSafeCompat(suite: String): Boolean {
-      val upper = suite.uppercase(Locale.US)
-      if (isTls13Only(upper)) return false
-      return INSECURE_CIPHER_TOKENS.none { upper.contains(it) }
-    }
-
+  internal fun filterCompactTls12CipherSuites(enabledDefaults: Array<String>): List<String> {
     val ordered = LinkedHashSet<String>()
-    // Keep OS-preferred TLS 1.2 defaults first
     for (suite in enabledDefaults) {
-      if (isSafeCompat(suite)) {
-        ordered.add(suite)
-      }
-    }
-    // Append remaining safe TLS 1.2 cipher suites (e.g., RSA/ECDSA GCM & CBC suites for older IRCds)
-    for (suite in supported) {
-      if (isSafeCompat(suite)) {
+      if (isSafeTls12CipherSuite(suite)) {
         ordered.add(suite)
       }
     }
     return ordered.toList()
   }
 
+  internal fun filterSafeCompatCipherSuites(
+    supported: Array<String>,
+    enabledDefaults: Array<String>
+  ): List<String> {
+    val ordered = LinkedHashSet<String>()
+    // Keep OS-preferred TLS 1.2 defaults first
+    for (suite in enabledDefaults) {
+      if (isSafeTls12CipherSuite(suite)) {
+        ordered.add(suite)
+      }
+    }
+    // Append remaining safe TLS 1.2 cipher suites (e.g., RSA/ECDSA GCM & CBC suites for older IRCds)
+    for (suite in supported) {
+      if (isSafeTls12CipherSuite(suite)) {
+        ordered.add(suite)
+      }
+    }
+    return ordered.toList()
+  }
+
+  private fun describeShortError(ex: Throwable?): String {
+    if (ex == null) return "Unknown error"
+    val cls = ex.javaClass.simpleName
+    val msg = ex.message?.trim().orEmpty()
+    val causeMsg = ex.cause?.message?.trim().takeIf { !it.isNullOrBlank() && it != msg }
+    return when {
+      msg.isNotEmpty() && causeMsg != null -> "$cls: $msg ($causeMsg)"
+      msg.isNotEmpty() -> "$cls: $msg"
+      else -> cls
+    }
+  }
+
+  private fun detectSupportedProtocols(provider: Provider? = null): Set<String> {
+    return runCatching {
+      val ctx = if (provider != null) {
+        SSLContext.getInstance("TLS", provider)
+      } else {
+        SSLContext.getInstance("TLS")
+      }
+      ctx.init(null, null, null)
+      ctx.supportedSSLParameters.protocols?.toSet().orEmpty()
+    }.getOrDefault(setOf("TLSv1.3", "TLSv1.2"))
+  }
+
+  private fun sleepCancelAware(durationMs: Long, isCancelled: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + durationMs
+    while (true) {
+      if (isCancelled() || Thread.currentThread().isInterrupted) {
+        throw InterruptedIOException("TLS connection cancelled")
+      }
+      val remaining = deadline - System.currentTimeMillis()
+      if (remaining <= 0L) return
+      try {
+        Thread.sleep(minOf(remaining, 100L))
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw InterruptedIOException("TLS connection cancelled")
+      }
+    }
+  }
+
   fun createConnectedTlsSocket(
     host: String,
     port: Int,
-    pinnedCertSha256: String? = null
+    pinnedCertSha256: String? = null,
+    retryDelayMs: Long = SAME_IP_RETRY_PACING_MS,
+    isCancelled: () -> Boolean = { false },
+    addressesOverride: List<InetAddress>? = null,
+    apiLevel: Int = defaultAndroidApiLevel(),
+    useBundledBcJsse: Boolean = true
   ): TlsConnectionResult {
-    val addresses = resolveAddressesPreferIpv4(host)
-    var lastError: Exception? = null
-    val profiles = if (isIpLiteral(host)) {
-      listOf(TlsHandshakeProfile.MODERN, TlsHandshakeProfile.TLS12_NO_SNI)
-    } else {
-      listOf(
-        TlsHandshakeProfile.MODERN,
-        TlsHandshakeProfile.TLS12_COMPAT,
-        TlsHandshakeProfile.TLS12_NO_SNI
-      )
+    val addresses = addressesOverride ?: resolveAddressesPreferIpv4(host)
+    if (addresses.isEmpty()) {
+      throw IOException("Unable to resolve $host")
     }
+    var lastError: Exception? = null
+    val diagnosticLines = mutableListOf<String>()
+    val osProtocols = detectSupportedProtocols(provider = null)
+    val bcProvider = if (useBundledBcJsse) bundledBcJsseProvider else null
+    val bcProtocols = if (bcProvider != null) {
+      detectSupportedProtocols(bcProvider)
+    } else {
+      emptySet()
+    }
+    val attemptPlans = buildAttemptPlans(
+      host = host,
+      osSupportedProtocols = osProtocols,
+      bcSupportedProtocols = bcProtocols,
+      apiLevel = apiLevel,
+      bcAvailable = bcProvider != null
+    )
+    val hasIpv4 = addresses.any { it is Inet4Address }
+    val unreachableIps = HashSet<String>()
+    val lastAttemptAtByIp = HashMap<String, Long>()
 
-    for (addr in addresses) {
-      for (profile in profiles) {
+    // Tier-outer x IP-inner: try all resolved round-robin IPs at the strongest TLS tier first,
+    // and pace consecutive retries against the same IP to avoid tripping IRCd connect-flood throttles.
+    for (plan in attemptPlans) {
+      val profile = plan.profile
+      val activeProvider = if (plan.engine == TlsEngine.BCJSSE) bcProvider else null
+      val providerTag = plan.engine.tag
+      var attemptedAnyIpInTier = false
+      for (addr in addresses) {
+        if (isCancelled() || Thread.currentThread().isInterrupted) {
+          throw InterruptedIOException("TLS connection cancelled")
+        }
+        val ip = addr.hostAddress ?: addr.toString()
+        if (ip in unreachableIps) continue
+
+        val previousAttemptAt = lastAttemptAtByIp[ip]
+        if (previousAttemptAt != null && retryDelayMs > 0L) {
+          val elapsed = System.currentTimeMillis() - previousAttemptAt
+          val remaining = retryDelayMs - elapsed
+          if (remaining > 0L) {
+            sleepCancelAware(remaining, isCancelled)
+          }
+        }
+
+        val connectTimeoutMs = connectTimeoutForAddress(addr, hasIpv4)
+
+        attemptedAnyIpInTier = true
         try {
-          return performHandshakeOnAddress(
+          val result = performHandshakeOnAddress(
             addr = addr,
             host = host,
             port = port,
             pinnedCertSha256 = pinnedCertSha256,
-            profile = profile
+            profile = profile,
+            sslProvider = activeProvider,
+            connectTimeoutMs = connectTimeoutMs
+          )
+          val fallbackNote = if (diagnosticLines.isNotEmpty()) {
+            "TLS fallback succeeded via ${profile.label} [$providerTag] ($ip) after ${diagnosticLines.size} failed attempt(s)"
+          } else {
+            null
+          }
+          return result.copy(
+            resolvedIp = ip,
+            fallbackSummary = fallbackNote,
+            providerName = if (plan.engine == TlsEngine.BCJSSE) TlsEngine.BCJSSE.tag else ""
           )
         } catch (certEx: TlsUntrustedCertificateException) {
           // Don't fall back or try other IPs on cert validation error—prompt user immediately
           throw certEx
-        } catch (sslEx: SSLException) {
-          lastError = sslEx
-          // Continue down the TLS compatibility ladder on this IP
-        } catch (ioEx: Exception) {
-          lastError = ioEx
-          // Non-TLS network failure (timeout/refused/unreachable): skip remaining TLS tiers on this IP
-          break
+        } catch (tcpEx: TcpConnectFailedException) {
+          lastAttemptAtByIp[ip] = System.currentTimeMillis()
+          val root = (tcpEx.cause as? Exception) ?: tcpEx
+          lastError = root
+          diagnosticLines += "$ip:$port · TCP connect failed: ${describeShortError(root)}"
+          // TCP could not reach this IP at all: skip remaining TLS tiers on this IP
+          unreachableIps += ip
+        } catch (ex: Exception) {
+          lastAttemptAtByIp[ip] = System.currentTimeMillis()
+          lastError = ex
+          diagnosticLines += "$ip:$port · ${profile.label} [$providerTag]: ${describeShortError(ex)}"
+          val isRetryableHandshakeFailure =
+            ex is SSLException ||
+              ex is TlsException ||
+              ex is SocketException ||
+              ex is EOFException ||
+              ex is SocketTimeoutException
+          if (!isRetryableHandshakeFailure) {
+            unreachableIps += ip
+          }
+          // Post-connect handshake reset / EOF / SSL alert: continue to next IP or paced TLS tier
         }
       }
+      if (!attemptedAnyIpInTier) break
     }
 
-    throw lastError ?: IOException("TLS connection failed to $host:$port")
+    val summary = lastError?.let(::describeShortError) ?: "TLS connection failed to $host:$port"
+    throw TlsHandshakeDiagnosticException(
+      message = summary,
+      diagnosticLines = diagnosticLines,
+      cause = lastError
+    )
   }
 
   private fun performHandshakeOnAddress(
@@ -267,33 +560,45 @@ object IrcTlsHelper {
     host: String,
     port: Int,
     pinnedCertSha256: String?,
-    profile: TlsHandshakeProfile
+    profile: TlsHandshakeProfile,
+    sslProvider: Provider? = null,
+    connectTimeoutMs: Int = CONNECT_TIMEOUT_MS
   ): TlsConnectionResult {
     val pinnedBytes = parseFingerprintBytes(pinnedCertSha256)
     val normalizedPin = pinnedBytes?.let(::formatFingerprint)
     val capturedChain = arrayOfNulls<X509Certificate>(1)
     val matchedPinned = booleanArrayOf(false)
 
+    val useSimpleChainTrustManager = sslProvider != null
     val trustManager = buildValidatingTrustManager(
       pinnedBytes = pinnedBytes,
       normalizedPin = normalizedPin,
       capturedLeaf = capturedChain,
-      matchedPinned = matchedPinned
+      matchedPinned = matchedPinned,
+      forceSimpleTrustManager = useSimpleChainTrustManager
     )
 
-    val sslContext = SSLContext.getInstance("TLS")
+    val sslContext = if (sslProvider != null) {
+      SSLContext.getInstance("TLS", sslProvider)
+    } else {
+      SSLContext.getInstance("TLS")
+    }
     sslContext.init(null, arrayOf(trustManager), SecureRandom())
     val factory = sslContext.socketFactory
 
     val plainSocket = Socket()
-    var sslSocket: SSLSocket? = null
     try {
       plainSocket.keepAlive = true
-      plainSocket.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
+      plainSocket.connect(InetSocketAddress(addr, port), connectTimeoutMs)
       plainSocket.soTimeout = HANDSHAKE_TIMEOUT_MS
+    } catch (connectEx: Exception) {
+      runCatching { plainSocket.close() }
+      throw TcpConnectFailedException(connectEx)
+    }
 
-      // Pass real hostname when sending SNI so Conscrypt sets peerHost cleanly;
-      // pass IP literal on no-SNI fallback so Conscrypt omits the SNI extension completely.
+    var sslSocket: SSLSocket? = null
+    try {
+      // Pass real hostname when sending SNI; pass IP literal on no-SNI fallback so SNI is omitted cleanly.
       val socketPeerHost = if (profile.sendSni && !isIpLiteral(host) && host.isNotBlank()) {
         host
       } else {
@@ -306,7 +611,9 @@ object IrcTlsHelper {
       configureSocketParameters(
         sslSocket = wrapped,
         host = host,
-        verifyHostnameInHandshake = pinnedBytes == null && profile.sendSni,
+        // For BCJSSE sockets, perform strict HostnameVerifier.verify(host, session) immediately post-handshake
+        // so Android's system TrustManagerImpl never rejects non-Conscrypt SSLSocket instances.
+        verifyHostnameInHandshake = pinnedBytes == null && profile.sendSni && sslProvider == null,
         profile = profile
       )
 
@@ -334,7 +641,8 @@ object IrcTlsHelper {
         protocol = session.protocol ?: "TLS",
         cipherSuite = session.cipherSuite ?: "unknown",
         peerCert = peerX509?.let(::extractCertInfo),
-        usedPinnedCert = matchedPinned[0]
+        usedPinnedCert = matchedPinned[0],
+        resolvedIp = addr.hostAddress ?: ""
       )
     } catch (certEx: TlsUntrustedCertificateException) {
       runCatching { sslSocket?.close() ?: plainSocket.close() }
@@ -375,6 +683,20 @@ object IrcTlsHelper {
       throw sslEx
     } catch (ex: Exception) {
       runCatching { sslSocket?.close() ?: plainSocket.close() }
+      val peer = capturedChain[0]
+      if (peer != null && isCertificateError(ex)) {
+        val reason = if (normalizedPin != null) {
+          "Pinned TLS certificate changed for $host. Review the old and new fingerprints before reconnecting."
+        } else {
+          describeCertificateFailure(ex, host)
+        }
+        throw TlsUntrustedCertificateException(
+          reason = reason,
+          certInfo = extractCertInfo(peer),
+          previousPinnedFingerprint = normalizedPin,
+          cause = ex
+        )
+      }
       throw ex
     }
   }
@@ -390,14 +712,25 @@ object IrcTlsHelper {
       sslSocket.enabledProtocols = desiredProtocols.toTypedArray()
     }
 
-    if (profile.expandCompatCiphers) {
-      val compatCiphers = filterSafeCompatCipherSuites(
-        supported = sslSocket.supportedCipherSuites,
-        enabledDefaults = sslSocket.enabledCipherSuites
-      )
-      if (compatCiphers.isNotEmpty()) {
-        runCatching {
-          sslSocket.enabledCipherSuites = compatCiphers.toTypedArray()
+    when (profile.cipherMode) {
+      CipherMode.OS_DEFAULT -> Unit
+      CipherMode.TLS12_COMPACT -> {
+        val compactCiphers = filterCompactTls12CipherSuites(sslSocket.enabledCipherSuites)
+        if (compactCiphers.isNotEmpty()) {
+          runCatching {
+            sslSocket.enabledCipherSuites = compactCiphers.toTypedArray()
+          }
+        }
+      }
+      CipherMode.TLS12_EXPANDED -> {
+        val compatCiphers = filterSafeCompatCipherSuites(
+          supported = sslSocket.supportedCipherSuites,
+          enabledDefaults = sslSocket.enabledCipherSuites
+        )
+        if (compatCiphers.isNotEmpty()) {
+          runCatching {
+            sslSocket.enabledCipherSuites = compatCiphers.toTypedArray()
+          }
         }
       }
     }
@@ -413,7 +746,7 @@ object IrcTlsHelper {
       }
     }
     // Enforce endpoint hostname verification during handshake when peerHost matches real host;
-    // on no-SNI fallback, strict HostnameVerifier.verify(host, session) runs immediately post-handshake.
+    // on no-SNI or BCJSSE tiers, strict HostnameVerifier.verify(host, session) runs immediately post-handshake.
     params.endpointIdentificationAlgorithm = if (verifyHostnameInHandshake) "HTTPS" else null
     sslSocket.sslParameters = params
   }
@@ -422,7 +755,8 @@ object IrcTlsHelper {
     pinnedBytes: ByteArray?,
     normalizedPin: String?,
     capturedLeaf: Array<X509Certificate?>,
-    matchedPinned: BooleanArray
+    matchedPinned: BooleanArray,
+    forceSimpleTrustManager: Boolean = false
   ): X509TrustManager {
     val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
     tmf.init(null as KeyStore?)
@@ -446,7 +780,7 @@ object IrcTlsHelper {
       fallbackVerify()
     }
 
-    return if (delegate is X509ExtendedTrustManager) {
+    return if (delegate is X509ExtendedTrustManager && !forceSimpleTrustManager) {
       @SuppressLint("CustomX509TrustManager")
       object : X509ExtendedTrustManager() {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
@@ -533,7 +867,13 @@ object IrcTlsHelper {
   private fun isCertificateError(ex: Throwable): Boolean {
     var cursor: Throwable? = ex
     while (cursor != null) {
-      if (cursor is CertificateException) return true
+      if (
+        cursor is CertificateException ||
+        cursor is CertPathValidatorException ||
+        cursor is CertPathBuilderException
+      ) {
+        return true
+      }
       val msg = cursor.message.orEmpty().lowercase(Locale.ROOT)
       if (
         msg.contains("trust anchor") ||

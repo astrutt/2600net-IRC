@@ -12,6 +12,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -216,6 +217,20 @@ class IrcServerSession(
           closeSocketQuietly()
           if (manualDisconnect) break
 
+          if (ex is TlsHandshakeDiagnosticException && ex.diagnosticLines.isNotEmpty()) {
+            for (diag in ex.diagnosticLines) {
+              callbacks.onLogLine(
+                serverId = currentProfile.id,
+                bufferKey = STATUS_BUFFER_KEY,
+                bufferDisplayName = "Status",
+                bufferType = BufferType.STATUS,
+                senderNick = "",
+                messageType = MessageType.ERROR,
+                rawContent = "[TLS] $diag"
+              )
+            }
+          }
+
           val rootMsg = ex.cause?.message?.takeIf { it.isNotBlank() && it != ex.message }
           val baseMsg = ex.message?.takeIf { it.isNotBlank() } ?: ex.javaClass.simpleName
           val reason = if (rootMsg != null) "$baseMsg ($rootMsg)" else baseMsg
@@ -320,18 +335,25 @@ class IrcServerSession(
   private suspend fun connectAndReadLoop(p: ServerProfileEntity, wasReconnect: Boolean) {
     lagTracker.clear()
     callbacks.onPingMeasured(p.id, null)
+    val activeJob = coroutineContext[Job]
     val sock: Socket = if (p.useSsl) {
       val tls = IrcTlsHelper.createConnectedTlsSocket(
         host = p.host,
         port = p.port,
-        pinnedCertSha256 = p.pinnedCertSha256.takeIf { it.isNotBlank() }
+        pinnedCertSha256 = p.pinnedCertSha256.takeIf { it.isNotBlank() },
+        isCancelled = { manualDisconnect || activeJob?.isActive == false }
       )
       val certSubject = tls.peerCert?.subject?.let { " · $it" } ?: ""
+      val ipNote = tls.resolvedIp.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+      val providerNote = tls.providerName.takeIf { it.isNotBlank() }?.let { " [$it]" } ?: ""
       val trustNote = if (tls.usedPinnedCert) " [pinned cert]" else " [verified]"
+      tls.fallbackSummary?.let { note ->
+        logStatus(p.id, MessageType.SYSTEM, note)
+      }
       logStatus(
         p.id,
         MessageType.SYSTEM,
-        "TLS handshake OK: ${tls.protocol} (${tls.cipherSuite})$trustNote$certSubject"
+        "TLS handshake OK: ${tls.protocol} (${tls.cipherSuite})$providerNote$trustNote$ipNote$certSubject"
       )
       tls.socket
     } else {
