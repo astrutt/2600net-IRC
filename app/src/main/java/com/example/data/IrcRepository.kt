@@ -130,6 +130,15 @@ class IrcRepository(
     }
   }
 
+  suspend fun toggleAutoJoinChannel(serverId: Long, channelName: String): Pair<String, Boolean>? {
+    val normalized = ServerProfileEntity.normalizeChannelName(channelName)
+    if (normalized.isEmpty()) return null
+    val server = getServerById(serverId) ?: return null
+    val (updated, isNowAutoJoin) = server.withToggledAutoJoinChannel(normalized)
+    saveServer(updated)
+    return updated.name to isNowAutoJoin
+  }
+
   suspend fun deleteServer(serverId: Long) {
     serverDao.deleteById(serverId)
     channelPrefDao.deleteForServer(serverId)

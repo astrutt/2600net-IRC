@@ -115,6 +115,8 @@ private fun ScuttleIrcRoot(
   val pasteHistory by viewModel.pasteHistory.collectAsStateWithLifecycle()
   val pasteUploadState by viewModel.pasteUploadState.collectAsStateWithLifecycle()
   val backupState by viewModel.backupState.collectAsStateWithLifecycle()
+  val collapsedServerIds by viewModel.collapsedServerIds.collectAsStateWithLifecycle()
+  val collapsedChannelGroupServerIds by viewModel.collapsedChannelGroupServerIds.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
 
@@ -143,6 +145,8 @@ private fun ScuttleIrcRoot(
         activeBuffer = activeBuffer,
         logs = activeLogs,
         mutedBuffers = mutedBuffers,
+        collapsedServerIds = collapsedServerIds,
+        collapsedChannelGroupServerIds = collapsedChannelGroupServerIds,
         bufferLoggingOverrides = bufferLoggingOverrides,
         ignoreEntries = ignoreEntries,
         pasteHistory = pasteHistory,
@@ -151,9 +155,12 @@ private fun ScuttleIrcRoot(
         settings = settings,
         snackbarHostState = snackbarHostState,
         onSelectBuffer = viewModel::selectBuffer,
+        onToggleServerCollapsed = viewModel::toggleServerCollapsed,
+        onToggleChannelGroupCollapsed = viewModel::toggleChannelGroupCollapsed,
         onConnectServer = viewModel::connectServer,
         onDisconnectServer = viewModel::disconnectServer,
         onJoinChannel = viewModel::joinChannel,
+        onToggleAutoJoinChannel = viewModel::toggleAutoJoinChannel,
         onCloseBuffer = viewModel::closeBuffer,
         onOpenQuery = viewModel::openQuery,
         onSendWhois = viewModel::sendWhois,
@@ -254,9 +261,18 @@ private fun ScuttleIrcRoot(
         onSetAppTheme = viewModel::setAppTheme,
         onSetFontSize = viewModel::setChatFontSize,
         onSetShowTimestamps = viewModel::setShowTimestamps,
+        onSetUse24HourClock = viewModel::setUse24HourClock,
+        onSetShowSeconds = viewModel::setShowSeconds,
+        onSetShowUserModeSymbols = viewModel::setShowUserModeSymbols,
+        onSetColorizeNicknames = viewModel::setColorizeNicknames,
         onSetShowJoinPart = viewModel::setShowJoinPartEvents,
+        onSetCollapseJoinPart = viewModel::setCollapseJoinPartEvents,
+        onSetSuggestNicknamesAsYouType = viewModel::setSuggestNicknamesAsYouType,
         onSetRouteNoticesToActiveBuffer = viewModel::setRouteNoticesToActiveBuffer,
         onSetRenderMircColors = viewModel::setRenderMircColors,
+        onSetCloseKeyboardOnSend = viewModel::setCloseKeyboardOnSend,
+        onSetSortChannelsAlphabetically = viewModel::setSortChannelsAlphabetically,
+        onSetSortAutoJoinChannelsFirst = viewModel::setSortAutoJoinChannelsFirst,
         onSetNotifyMentions = viewModel::setNotifyOnMentions,
         onSetNotifyDisconnect = viewModel::setNotifyOnDisconnect,
         onAddHighlightWord = viewModel::addHighlightWord,

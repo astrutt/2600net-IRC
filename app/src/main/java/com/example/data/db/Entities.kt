@@ -68,10 +68,45 @@ data class ServerProfileEntity(
       .map { entry ->
         val parts = entry.split(Regex("\\s+"), limit = 2)
         val rawChan = parts[0]
-        val chan = if (rawChan.startsWith("#") || rawChan.startsWith("&")) rawChan else "#$rawChan"
+        val chan = normalizeChannelName(rawChan)
         val key = parts.getOrNull(1)?.takeIf { it.isNotBlank() }
         chan to key
       }
+  }
+
+  fun autoJoinChannelKeys(): Set<String> =
+    parsedAutoJoinChannels().mapTo(mutableSetOf()) { (chan, _) -> chan.lowercase(java.util.Locale.ROOT) }
+
+  fun isAutoJoinChannel(channelName: String): Boolean {
+    val normalized = normalizeChannelName(channelName)
+    if (normalized.isEmpty()) return false
+    return normalized.lowercase(java.util.Locale.ROOT) in autoJoinChannelKeys()
+  }
+
+  fun withToggledAutoJoinChannel(channelName: String): Pair<ServerProfileEntity, Boolean> {
+    val normalized = normalizeChannelName(channelName)
+    if (normalized.isEmpty()) return this to false
+    val targetKey = normalized.lowercase(java.util.Locale.ROOT)
+    val existing = parsedAutoJoinChannels()
+    val alreadySaved = existing.any { (chan, _) -> chan.lowercase(java.util.Locale.ROOT) == targetKey }
+    val updatedEntries = if (alreadySaved) {
+      existing.filterNot { (chan, _) -> chan.lowercase(java.util.Locale.ROOT) == targetKey }
+    } else {
+      existing + (normalized to null)
+    }
+    val serialized = updatedEntries.joinToString(", ") { (chan, key) ->
+      if (key.isNullOrBlank()) chan else "$chan $key"
+    }
+    return copy(autoJoinChannels = serialized) to !alreadySaved
+  }
+
+  companion object {
+    fun normalizeChannelName(raw: String): String {
+      val trimmed = raw.trim()
+      if (trimmed.isEmpty()) return ""
+      val token = trimmed.split(Regex("\\s+"), limit = 2).first()
+      return if (token.startsWith("#") || token.startsWith("&")) token else "#$token"
+    }
   }
 }
 

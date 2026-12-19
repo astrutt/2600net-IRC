@@ -38,6 +38,16 @@
     <string name="cd_clear_paste_description">Clear description</string>
     <string name="cd_server_ping">Server ping %1$s</string>
     <string name="cd_clear_away">Away status active. Tap to clear away</string>
+    <string name="cd_channel_auto_join_on">%1$s saved to auto-join. Long press to remove</string>
+    <string name="cd_channel_auto_join_off">%1$s not in auto-join. Long press to save</string>
+    <string name="action_add_auto_join">Save to auto-join</string>
+    <string name="action_remove_auto_join">Remove from auto-join</string>
+    <string name="cd_expand_presence_group">Expand %1$s</string>
+    <string name="cd_collapse_presence_group">Collapse %1$d presence events</string>
+    <string name="cd_expand_server">Expand %1$s</string>
+    <string name="cd_collapse_server">Collapse %1$s</string>
+    <string name="cd_expand_channels">Expand channels for %1$s</string>
+    <string name="cd_collapse_channels">Collapse channels for %1$s</string>
     <string name="notif_channel_service_name">IRC Persistent Connection</string>
     <string name="notif_channel_service_desc">Keeps active IRC server connections alive in the background</string>
     <string name="notif_channel_mentions_name">Mentions &amp; Direct Messages</string>

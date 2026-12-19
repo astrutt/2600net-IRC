@@ -138,6 +138,12 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
   val settings: StateFlow<AppSettings> = preferences.settingsFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
+  val collapsedServerIds: StateFlow<Set<Long>> = preferences.collapsedServerIdsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+  val collapsedChannelGroupServerIds: StateFlow<Set<Long>> = preferences.collapsedChannelGroupServerIdsFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
   val loggedBuffers: StateFlow<List<LoggedBufferSummary>> = repository.loggedBuffersFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -237,6 +243,12 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
 
   fun joinChannel(serverId: Long, channel: String, key: String? = null) {
     connectionManager.joinChannel(serverId, channel, key)
+  }
+
+  fun toggleAutoJoinChannel(serverId: Long, channelName: String) {
+    viewModelScope.launch {
+      repository.toggleAutoJoinChannel(serverId, channelName)
+    }
   }
 
   fun openQuery(serverId: Long, nick: String) {
@@ -416,8 +428,32 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch { preferences.setShowTimestamps(enabled) }
   }
 
+  fun setUse24HourClock(enabled: Boolean) {
+    viewModelScope.launch { preferences.setUse24HourClock(enabled) }
+  }
+
+  fun setShowSeconds(enabled: Boolean) {
+    viewModelScope.launch { preferences.setShowSeconds(enabled) }
+  }
+
+  fun setShowUserModeSymbols(enabled: Boolean) {
+    viewModelScope.launch { preferences.setShowUserModeSymbols(enabled) }
+  }
+
+  fun setColorizeNicknames(enabled: Boolean) {
+    viewModelScope.launch { preferences.setColorizeNicknames(enabled) }
+  }
+
   fun setShowJoinPartEvents(enabled: Boolean) {
     viewModelScope.launch { preferences.setShowJoinPartEvents(enabled) }
+  }
+
+  fun setCollapseJoinPartEvents(enabled: Boolean) {
+    viewModelScope.launch { preferences.setCollapseJoinPartEvents(enabled) }
+  }
+
+  fun setSuggestNicknamesAsYouType(enabled: Boolean) {
+    viewModelScope.launch { preferences.setSuggestNicknamesAsYouType(enabled) }
   }
 
   fun setRouteNoticesToActiveBuffer(enabled: Boolean) {
@@ -426,6 +462,26 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setRenderMircColors(enabled: Boolean) {
     viewModelScope.launch { preferences.setRenderMircColors(enabled) }
+  }
+
+  fun setCloseKeyboardOnSend(enabled: Boolean) {
+    viewModelScope.launch { preferences.setCloseKeyboardOnSend(enabled) }
+  }
+
+  fun setSortChannelsAlphabetically(enabled: Boolean) {
+    viewModelScope.launch { preferences.setSortChannelsAlphabetically(enabled) }
+  }
+
+  fun setSortAutoJoinChannelsFirst(enabled: Boolean) {
+    viewModelScope.launch { preferences.setSortAutoJoinChannelsFirst(enabled) }
+  }
+
+  fun toggleServerCollapsed(serverId: Long) {
+    viewModelScope.launch { preferences.toggleServerCollapsed(serverId) }
+  }
+
+  fun toggleChannelGroupCollapsed(serverId: Long) {
+    viewModelScope.launch { preferences.toggleChannelGroupCollapsed(serverId) }
   }
 
   fun setNotifyOnMentions(enabled: Boolean) {

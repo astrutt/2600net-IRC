@@ -235,9 +235,18 @@ object ConfigBackupManager {
         "themeId" to payload.settings.themeId.name,
         "chatFontSizeSp" to payload.settings.chatFontSizeSp,
         "showTimestamps" to payload.settings.showTimestamps,
+        "use24HourClock" to payload.settings.use24HourClock,
+        "showSeconds" to payload.settings.showSeconds,
+        "showUserModeSymbols" to payload.settings.showUserModeSymbols,
+        "colorizeNicknames" to payload.settings.colorizeNicknames,
         "showJoinPartEvents" to payload.settings.showJoinPartEvents,
+        "collapseJoinPartEvents" to payload.settings.collapseJoinPartEvents,
+        "suggestNicknamesAsYouType" to payload.settings.suggestNicknamesAsYouType,
         "routeNoticesToActiveBuffer" to payload.settings.routeNoticesToActiveBuffer,
         "renderMircColors" to payload.settings.renderMircColors,
+        "closeKeyboardOnSend" to payload.settings.closeKeyboardOnSend,
+        "sortChannelsAlphabetically" to payload.settings.sortChannelsAlphabetically,
+        "sortAutoJoinChannelsFirst" to payload.settings.sortAutoJoinChannelsFirst,
         "notifyOnMentions" to payload.settings.notifyOnMentions,
         "notifyOnDisconnect" to payload.settings.notifyOnDisconnect,
         "defaultQuitMessage" to payload.settings.defaultQuitMessage,
@@ -390,10 +399,22 @@ object ConfigBackupManager {
       chatFontSizeSp = ((rawSettings["chatFontSizeSp"] as? Number)?.toInt() ?: defaults.chatFontSizeSp)
         .coerceIn(10, 20),
       showTimestamps = rawSettings["showTimestamps"] as? Boolean ?: defaults.showTimestamps,
+      use24HourClock = rawSettings["use24HourClock"] as? Boolean ?: defaults.use24HourClock,
+      showSeconds = rawSettings["showSeconds"] as? Boolean ?: defaults.showSeconds,
+      showUserModeSymbols = rawSettings["showUserModeSymbols"] as? Boolean ?: defaults.showUserModeSymbols,
+      colorizeNicknames = rawSettings["colorizeNicknames"] as? Boolean ?: defaults.colorizeNicknames,
       showJoinPartEvents = rawSettings["showJoinPartEvents"] as? Boolean ?: defaults.showJoinPartEvents,
+      collapseJoinPartEvents = rawSettings["collapseJoinPartEvents"] as? Boolean ?: defaults.collapseJoinPartEvents,
+      suggestNicknamesAsYouType = rawSettings["suggestNicknamesAsYouType"] as? Boolean
+        ?: defaults.suggestNicknamesAsYouType,
       routeNoticesToActiveBuffer = rawSettings["routeNoticesToActiveBuffer"] as? Boolean
         ?: defaults.routeNoticesToActiveBuffer,
       renderMircColors = rawSettings["renderMircColors"] as? Boolean ?: defaults.renderMircColors,
+      closeKeyboardOnSend = rawSettings["closeKeyboardOnSend"] as? Boolean ?: defaults.closeKeyboardOnSend,
+      sortChannelsAlphabetically = rawSettings["sortChannelsAlphabetically"] as? Boolean
+        ?: defaults.sortChannelsAlphabetically,
+      sortAutoJoinChannelsFirst = rawSettings["sortAutoJoinChannelsFirst"] as? Boolean
+        ?: defaults.sortAutoJoinChannelsFirst,
       notifyOnMentions = rawSettings["notifyOnMentions"] as? Boolean ?: defaults.notifyOnMentions,
       notifyOnDisconnect = rawSettings["notifyOnDisconnect"] as? Boolean ?: defaults.notifyOnDisconnect,
       defaultQuitMessage = (rawSettings["defaultQuitMessage"] as? String)?.ifBlank { defaults.defaultQuitMessage }

@@ -98,11 +98,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -125,6 +133,8 @@ import com.example.irc.BufferTarget
 import com.example.irc.BufferType
 import com.example.irc.ChannelLoggingOverride
 import com.example.irc.ChannelUser
+import com.example.irc.ChatDisplayHelpers
+import com.example.irc.ChatFeedItem
 import com.example.irc.ConnectionStatus
 import com.example.irc.IgnoreMatcher
 import com.example.irc.LoggingPolicy
@@ -137,6 +147,7 @@ import com.example.irc.UploadedPasteInsertion
 import com.example.ui.components.BufferIdentity
 import com.example.ui.components.ChatMessageRow
 import com.example.ui.components.ChatScrollFollowState
+import com.example.ui.components.CollapsedPresenceGroupRow
 import com.example.ui.components.JoinChannelDialog
 import com.example.ui.components.LongPastePromptBanner
 import com.example.ui.components.MircFormatToolbar
@@ -145,6 +156,7 @@ import com.example.ui.components.StatusLed
 import com.example.ui.components.UserActionSheet
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ScuttleTheme
+import java.util.Locale
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 
@@ -177,6 +189,8 @@ fun ChatWorkspaceScreen(
   activeBuffer: BufferTarget?,
   logs: List<ChatLogEntity>,
   mutedBuffers: Set<Pair<Long, String>>,
+  collapsedServerIds: Set<Long>,
+  collapsedChannelGroupServerIds: Set<Long>,
   bufferLoggingOverrides: Map<Pair<Long, String>, ChannelLoggingOverride>,
   ignoreEntries: List<IgnoreEntryEntity>,
   pasteHistory: List<PasteHistoryEntity>,
@@ -185,9 +199,12 @@ fun ChatWorkspaceScreen(
   settings: AppSettings,
   snackbarHostState: SnackbarHostState,
   onSelectBuffer: (Long, String) -> Unit,
+  onToggleServerCollapsed: (Long) -> Unit,
+  onToggleChannelGroupCollapsed: (Long) -> Unit,
   onConnectServer: (Long) -> Unit,
   onDisconnectServer: (Long) -> Unit,
   onJoinChannel: (Long, String, String?) -> Unit,
+  onToggleAutoJoinChannel: (Long, String) -> Unit,
   onCloseBuffer: (Long, String) -> Unit,
   onOpenQuery: (Long, String) -> Unit,
   onSendWhois: (Long, String) -> Unit,
@@ -288,12 +305,24 @@ fun ChatWorkspaceScreen(
   }
 
   val visibleLogs = remember(logs, settings.showJoinPartEvents) {
-    if (settings.showJoinPartEvents) {
-      logs
-    } else {
-      logs.filter {
-        val t = MessageType.fromString(it.messageType)
-        t != MessageType.JOIN && t != MessageType.PART && t != MessageType.QUIT
+    ChatDisplayHelpers.filterVisibleLogs(
+      logs = logs,
+      showPresenceEvents = settings.showJoinPartEvents
+    )
+  }
+
+  val feedItems = remember(visibleLogs, settings.showJoinPartEvents, settings.collapseJoinPartEvents) {
+    ChatDisplayHelpers.buildChatFeedItems(
+      logs = visibleLogs,
+      showPresenceEvents = settings.showJoinPartEvents,
+      collapsePresenceEvents = settings.collapseJoinPartEvents
+    )
+  }
+
+  val nickPrefixes = remember(activeBufferState?.users) {
+    buildMap<String, Char> {
+      activeBufferState?.users.orEmpty().forEach { user ->
+        user.prefix?.let { put(user.nick.lowercase(Locale.ROOT), it) }
       }
     }
   }
@@ -308,6 +337,8 @@ fun ChatWorkspaceScreen(
         activeRuntime = activeRuntime,
         activeBufferState = activeBufferState,
         visibleLogs = visibleLogs,
+        feedItems = feedItems,
+        nickPrefixes = nickPrefixes,
         isCurrentBufferMuted = isCurrentBufferMuted,
         isCurrentBufferLoggingEnabled = isCurrentBufferLoggingEnabled,
         settings = settings,
@@ -400,7 +431,14 @@ fun ChatWorkspaceScreen(
           runtimeStates = runtimeStates,
           activeBuffer = activeBuffer,
           mutedBuffers = mutedBuffers,
+          collapsedServerIds = collapsedServerIds,
+          collapsedChannelGroupServerIds = collapsedChannelGroupServerIds,
+          sortChannelsAlphabetically = settings.sortChannelsAlphabetically,
+          sortAutoJoinChannelsFirst = settings.sortAutoJoinChannelsFirst,
           onSelectBuffer = onSelectBuffer,
+          onToggleServerCollapsed = onToggleServerCollapsed,
+          onToggleChannelGroupCollapsed = onToggleChannelGroupCollapsed,
+          onToggleAutoJoin = onToggleAutoJoinChannel,
           onConnectServer = { id ->
             onRequestNotificationPermission()
             onConnectServer(id)
@@ -430,10 +468,17 @@ fun ChatWorkspaceScreen(
               runtimeStates = runtimeStates,
               activeBuffer = activeBuffer,
               mutedBuffers = mutedBuffers,
+              collapsedServerIds = collapsedServerIds,
+              collapsedChannelGroupServerIds = collapsedChannelGroupServerIds,
+              sortChannelsAlphabetically = settings.sortChannelsAlphabetically,
+              sortAutoJoinChannelsFirst = settings.sortAutoJoinChannelsFirst,
               onSelectBuffer = { srvId, key ->
                 onSelectBuffer(srvId, key)
                 scope.launch { drawerState.close() }
               },
+              onToggleServerCollapsed = onToggleServerCollapsed,
+              onToggleChannelGroupCollapsed = onToggleChannelGroupCollapsed,
+              onToggleAutoJoin = onToggleAutoJoinChannel,
               onConnectServer = { id ->
                 onRequestNotificationPermission()
                 onConnectServer(id)
@@ -472,6 +517,8 @@ fun ChatWorkspaceScreen(
     ChannelUsersBottomSheet(
       channelName = activeBufferState.displayName,
       users = activeBufferState.users,
+      showUserModeSymbols = settings.showUserModeSymbols,
+      colorizeNicknames = settings.colorizeNicknames,
       onSelectUser = { user ->
         showUsersSheet = false
         selectedUser = user
@@ -509,6 +556,8 @@ fun ChatWorkspaceScreen(
       UserActionSheet(
         user = user,
         isIgnored = isIgnored,
+        showUserModeSymbols = settings.showUserModeSymbols,
+        colorizeNicknames = settings.colorizeNicknames,
         onPrivateMessage = { onOpenQuery(srvId, user.nick) },
         onWhois = { onSendWhois(srvId, user.nick) },
         onInsertMention = {
@@ -564,6 +613,8 @@ private fun WorkspaceScaffold(
   activeRuntime: ServerRuntimeState?,
   activeBufferState: BufferState?,
   visibleLogs: List<ChatLogEntity>,
+  feedItems: List<ChatFeedItem>,
+  nickPrefixes: Map<String, Char>,
   isCurrentBufferMuted: Boolean,
   isCurrentBufferLoggingEnabled: Boolean,
   settings: AppSettings,
@@ -599,6 +650,9 @@ private fun WorkspaceScaffold(
   val activeBufferIdentity = remember(activeServer?.id, activeBufferState?.key) {
     BufferIdentity(activeServer?.id, activeBufferState?.key)
   }
+  var expandedPresenceGroups by remember(activeBufferIdentity) {
+    mutableStateOf(emptySet<Long>())
+  }
   val latestLogId = visibleLogs.lastOrNull()?.id
   val followStateHolder = remember {
     mutableStateOf(ChatScrollFollowState(activeBuffer = activeBufferIdentity))
@@ -606,18 +660,18 @@ private fun WorkspaceScaffold(
   val followState = followStateHolder.value
   var viewportHeightPx by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(activeBufferIdentity, latestLogId, visibleLogs.size) {
+  LaunchedEffect(activeBufferIdentity, latestLogId, visibleLogs.size, feedItems.size) {
     val synced = followStateHolder.value.onBufferChanged(activeBufferIdentity)
     val result = synced.onLogsUpdated(visibleLogs.map { it.id })
     followStateHolder.value = result.state
-    if (result.shouldScrollToBottom && visibleLogs.isNotEmpty()) {
-      listState.scrollToItem(index = visibleLogs.size)
+    if (result.shouldScrollToBottom && feedItems.isNotEmpty()) {
+      listState.scrollToItem(index = feedItems.size)
     }
   }
 
   LaunchedEffect(viewportHeightPx) {
-    if (viewportHeightPx > 0 && followStateHolder.value.isFollowingTail && visibleLogs.isNotEmpty()) {
-      listState.scrollToItem(index = visibleLogs.size)
+    if (viewportHeightPx > 0 && followStateHolder.value.isFollowingTail && feedItems.isNotEmpty()) {
+      listState.scrollToItem(index = feedItems.size)
     }
   }
 
@@ -649,12 +703,19 @@ private fun WorkspaceScaffold(
       }
   }
 
+  val keyboardController = LocalSoftwareKeyboardController.current
+  val focusManager = LocalFocusManager.current
+
   val submitMessage: () -> Unit = {
     if (inputValue.text.isNotBlank()) {
       followStateHolder.value = followStateHolder.value.onMessageSent(latestLogId)
       onSendMessage()
-      if (visibleLogs.isNotEmpty()) {
-        scope.launch { listState.scrollToItem(index = visibleLogs.size) }
+      if (settings.closeKeyboardOnSend) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+      }
+      if (feedItems.isNotEmpty()) {
+        scope.launch { listState.scrollToItem(index = feedItems.size) }
       }
     }
   }
@@ -905,7 +966,7 @@ private fun WorkspaceScaffold(
           .onSizeChanged { viewportHeightPx = it.height }
           .nestedScroll(nestedScrollConnection)
       ) {
-        if (visibleLogs.isEmpty()) {
+        if (feedItems.isEmpty()) {
           TerminalEmptyFeed(
             server = activeServer,
             bufferState = activeBufferState,
@@ -923,16 +984,39 @@ private fun WorkspaceScaffold(
               .fillMaxSize()
               .testTag("chat_message_list")
           ) {
-            items(visibleLogs, key = { it.id }) { log ->
-              ChatMessageRow(
-                log = log,
-                settings = settings,
-                onLongPress = { entry ->
-                  clipboard.setText(AnnotatedString(entry.plainContent))
-                  scope.launch { snackbarHostState.showSnackbar("Copied message to clipboard") }
-                },
-                onNickTap = onNickTap
-              )
+            items(feedItems, key = { it.stableKey }) { item ->
+              val handleCopy: (ChatLogEntity) -> Unit = { entry ->
+                clipboard.setText(AnnotatedString(entry.plainContent))
+                scope.launch { snackbarHostState.showSnackbar("Copied message to clipboard") }
+              }
+              when (item) {
+                is ChatFeedItem.SingleMessage -> {
+                  ChatMessageRow(
+                    log = item.log,
+                    settings = settings,
+                    nickPrefixes = nickPrefixes,
+                    onLongPress = handleCopy,
+                    onNickTap = onNickTap
+                  )
+                }
+                is ChatFeedItem.CollapsedPresenceGroup -> {
+                  val isExpanded = item.groupKey in expandedPresenceGroups
+                  CollapsedPresenceGroupRow(
+                    group = item,
+                    expanded = isExpanded,
+                    settings = settings,
+                    onToggleExpand = {
+                      expandedPresenceGroups = if (isExpanded) {
+                        expandedPresenceGroups - item.groupKey
+                      } else {
+                        expandedPresenceGroups + item.groupKey
+                      }
+                    },
+                    onLongPress = handleCopy,
+                    onNickTap = onNickTap
+                  )
+                }
+              }
             }
             item(key = "__bottom_anchor__") {
               Spacer(modifier = Modifier.height(1.dp))
@@ -940,11 +1024,11 @@ private fun WorkspaceScaffold(
           }
         }
 
-        if (!followState.isFollowingTail && visibleLogs.isNotEmpty()) {
+        if (!followState.isFollowingTail && feedItems.isNotEmpty()) {
           Surface(
             onClick = {
               followStateHolder.value = followStateHolder.value.onJumpToLatestClicked(latestLogId)
-              scope.launch { listState.scrollToItem(index = visibleLogs.size) }
+              scope.launch { listState.scrollToItem(index = feedItems.size) }
             },
             color = colors.surfaceElevated,
             contentColor = colors.accent,
@@ -990,13 +1074,17 @@ private fun WorkspaceScaffold(
       val currentToken = remember(inputValue.text) {
         inputValue.text.substringAfterLast(' ')
       }
-      val suggestedNicks = remember(currentToken, activeBufferState?.users) {
-        val users = activeBufferState?.users.orEmpty()
-        if (currentToken.isNotEmpty() && !currentToken.startsWith("/") && users.isNotEmpty()) {
-          val query = currentToken.removePrefix("@")
-          users.filter { it.nick.startsWith(query, ignoreCase = true) }.take(6)
-        } else {
+      val suggestedNicks = remember(currentToken, activeBufferState?.users, settings.suggestNicknamesAsYouType) {
+        if (!settings.suggestNicknamesAsYouType) {
           emptyList()
+        } else {
+          val users = activeBufferState?.users.orEmpty()
+          if (currentToken.isNotEmpty() && !currentToken.startsWith("/") && users.isNotEmpty()) {
+            val query = currentToken.removePrefix("@")
+            users.filter { it.nick.startsWith(query, ignoreCase = true) }.take(6)
+          } else {
+            emptyList()
+          }
         }
       }
       val suggestedCommands = remember(inputValue.text) {
@@ -1026,7 +1114,11 @@ private fun WorkspaceScaffold(
           suggestedNicks.forEach { user ->
             SuggestionChip(
               label = user.nick,
-              accentColor = MircFormatting.nickColor(user.nick, colors.isDark),
+              accentColor = if (settings.colorizeNicknames) {
+                MircFormatting.nickColor(user.nick, colors.isDark)
+              } else {
+                colors.textPrimary
+              },
               onClick = {
                 val base = inputValue.text
                 val lastSpace = base.lastIndexOf(' ')
@@ -1184,11 +1276,23 @@ private fun WorkspaceScaffold(
           ),
           modifier = Modifier
             .weight(1f)
+            .onPreviewKeyEvent { event ->
+              if (
+                event.type == KeyEventType.KeyDown &&
+                !event.isShiftPressed &&
+                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+              ) {
+                submitMessage()
+                true
+              } else {
+                false
+              }
+            }
             .testTag("chat_message_input")
         )
 
         FilledTonalIconButton(
-          onClick = submitMessage,
+          onClick = { submitMessage() },
           enabled = inputValue.text.isNotBlank(),
           colors = IconButtonDefaults.filledTonalIconButtonColors(
             containerColor = colors.accent,
@@ -1426,6 +1530,8 @@ private fun SuggestionChip(
 private fun ChannelUsersBottomSheet(
   channelName: String,
   users: List<ChannelUser>,
+  showUserModeSymbols: Boolean,
+  colorizeNicknames: Boolean,
   onSelectUser: (ChannelUser) -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -1490,7 +1596,7 @@ private fun ChannelUsersBottomSheet(
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
-                if (user.prefix != null) {
+                if (showUserModeSymbols && user.prefix != null) {
                   Surface(
                     color = colors.liveContainer,
                     shape = RoundedCornerShape(4.dp),
@@ -1510,7 +1616,11 @@ private fun ChannelUsersBottomSheet(
                   text = user.nick,
                   fontFamily = JetBrainsMonoFamily,
                   fontSize = 14.sp,
-                  color = MircFormatting.nickColor(user.nick, colors.isDark)
+                  color = if (colorizeNicknames) {
+                    MircFormatting.nickColor(user.nick, colors.isDark)
+                  } else {
+                    colors.textPrimary
+                  }
                 )
               }
               Text(

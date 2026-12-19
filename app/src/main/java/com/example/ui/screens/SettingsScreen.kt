@@ -126,9 +126,18 @@ fun SettingsScreen(
   onSetAppTheme: (AppThemeId) -> Unit,
   onSetFontSize: (Int) -> Unit,
   onSetShowTimestamps: (Boolean) -> Unit,
+  onSetUse24HourClock: (Boolean) -> Unit,
+  onSetShowSeconds: (Boolean) -> Unit,
+  onSetShowUserModeSymbols: (Boolean) -> Unit,
+  onSetColorizeNicknames: (Boolean) -> Unit,
   onSetShowJoinPart: (Boolean) -> Unit,
+  onSetCollapseJoinPart: (Boolean) -> Unit,
+  onSetSuggestNicknamesAsYouType: (Boolean) -> Unit,
   onSetRouteNoticesToActiveBuffer: (Boolean) -> Unit,
   onSetRenderMircColors: (Boolean) -> Unit,
+  onSetCloseKeyboardOnSend: (Boolean) -> Unit,
+  onSetSortChannelsAlphabetically: (Boolean) -> Unit,
+  onSetSortAutoJoinChannelsFirst: (Boolean) -> Unit,
   onSetNotifyMentions: (Boolean) -> Unit,
   onSetNotifyDisconnect: (Boolean) -> Unit,
   onAddHighlightWord: (String) -> Unit,
@@ -371,12 +380,35 @@ fun SettingsScreen(
               .fillMaxWidth()
               .border(1.dp, colors.border, RoundedCornerShape(8.dp))
           ) {
-            val previewLine = remember(colors) {
+            val previewTime = when {
+              settings.use24HourClock && settings.showSeconds -> "14:08:42"
+              settings.use24HourClock -> "14:08"
+              settings.showSeconds -> "2:08:42 PM"
+              else -> "2:08 PM"
+            }
+            val previewLine = remember(
+              colors,
+              settings.showTimestamps,
+              previewTime,
+              settings.showUserModeSymbols,
+              settings.colorizeNicknames
+            ) {
               buildAnnotatedString {
-                withStyle(SpanStyle(color = colors.textMuted)) { append("08:42 <") }
+                if (settings.showTimestamps) {
+                  withStyle(SpanStyle(color = colors.textMuted)) { append("$previewTime ") }
+                }
+                withStyle(SpanStyle(color = colors.textMuted)) { append("<") }
+                if (settings.showUserModeSymbols) {
+                  withStyle(SpanStyle(color = colors.live, fontWeight = FontWeight.Bold)) { append("@") }
+                }
+                val previewNickColor = if (settings.colorizeNicknames) {
+                  MircFormatting.nickColor("phreak", colors.isDark)
+                } else {
+                  colors.textPrimary
+                }
                 withStyle(
                   SpanStyle(
-                    color = MircFormatting.nickColor("phreak", colors.isDark),
+                    color = previewNickColor,
                     fontWeight = FontWeight.Bold
                   )
                 ) { append("phreak") }
@@ -402,18 +434,62 @@ fun SettingsScreen(
             onCheckedChange = onSetRenderMircColors
           )
           SettingsToggleRow(
+            title = "Colorize Nicknames",
+            subtitle = "Assign consistent per-user colors to nicknames in chat, suggestions, and user lists",
+            checked = settings.colorizeNicknames,
+            tag = "settings_colorize_nicknames_switch",
+            onCheckedChange = onSetColorizeNicknames
+          )
+          SettingsToggleRow(
+            title = "Show User Mode Symbols",
+            subtitle = "Display channel mode prefixes (~, &, @, %, +) in chat messages and channel user lists",
+            checked = settings.showUserModeSymbols,
+            tag = "settings_user_mode_symbols_switch",
+            onCheckedChange = onSetShowUserModeSymbols
+          )
+
+          HorizontalDivider(color = colors.border)
+
+          SettingsToggleRow(
             title = "Show Timestamps",
-            subtitle = "Prefix each terminal line with HH:mm timestamp",
+            subtitle = "Prefix each terminal line with its timestamp",
             checked = settings.showTimestamps,
             tag = "settings_timestamps_switch",
             onCheckedChange = onSetShowTimestamps
           )
           SettingsToggleRow(
-            title = "Show Join / Part / Quit Events",
-            subtitle = "Display member presence changes in channels",
+            title = "24-Hour Clock",
+            subtitle = "Use 24-hour time (14:08) instead of 12-hour AM/PM time (2:08 PM)",
+            checked = settings.use24HourClock,
+            tag = "settings_24_hour_clock_switch",
+            enabled = settings.showTimestamps,
+            onCheckedChange = onSetUse24HourClock
+          )
+          SettingsToggleRow(
+            title = "Show Seconds",
+            subtitle = "Include seconds in message and log timestamps",
+            checked = settings.showSeconds,
+            tag = "settings_show_seconds_switch",
+            enabled = settings.showTimestamps,
+            onCheckedChange = onSetShowSeconds
+          )
+
+          HorizontalDivider(color = colors.border)
+
+          SettingsToggleRow(
+            title = "Show Nick Changes, Joins & Parts",
+            subtitle = "Display nick changes, joins, parts, and quits in channels",
             checked = settings.showJoinPartEvents,
             tag = "settings_join_part_switch",
             onCheckedChange = onSetShowJoinPart
+          )
+          SettingsToggleRow(
+            title = "Collapse Nick Changes, Joins & Parts",
+            subtitle = "Group consecutive nick changes, joins, parts, and quits into a compact expandable row",
+            checked = settings.collapseJoinPartEvents,
+            tag = "settings_collapse_join_part_switch",
+            enabled = settings.showJoinPartEvents,
+            onCheckedChange = onSetCollapseJoinPart
           )
           SettingsToggleRow(
             title = "Show Notices in Active Window",
@@ -421,6 +497,37 @@ fun SettingsScreen(
             checked = settings.routeNoticesToActiveBuffer,
             tag = "settings_notices_active_window_switch",
             onCheckedChange = onSetRouteNoticesToActiveBuffer
+          )
+
+          HorizontalDivider(color = colors.border)
+
+          SettingsToggleRow(
+            title = "Suggest Nicknames as You Type",
+            subtitle = "Show quick-complete nickname chips above the message composer in channels",
+            checked = settings.suggestNicknamesAsYouType,
+            tag = "settings_suggest_nicknames_switch",
+            onCheckedChange = onSetSuggestNicknamesAsYouType
+          )
+          SettingsToggleRow(
+            title = "Close Keyboard on Send",
+            subtitle = "Hide the keyboard after pressing Enter or tapping the Send button; turn off to use system default behavior",
+            checked = settings.closeKeyboardOnSend,
+            tag = "settings_close_keyboard_on_send_switch",
+            onCheckedChange = onSetCloseKeyboardOnSend
+          )
+          SettingsToggleRow(
+            title = "Sort Channels Alphabetically",
+            subtitle = "Order channels A–Z in the drawer; when off, keep the order channels were joined",
+            checked = settings.sortChannelsAlphabetically,
+            tag = "settings_sort_channels_alpha_switch",
+            onCheckedChange = onSetSortChannelsAlphabetically
+          )
+          SettingsToggleRow(
+            title = "Sort Auto-Join Channels First",
+            subtitle = "Pin saved auto-join channels above other channels in the drawer list (long-press a channel icon to toggle auto-join)",
+            checked = settings.sortAutoJoinChannelsFirst,
+            tag = "settings_sort_auto_join_first_switch",
+            onCheckedChange = onSetSortAutoJoinChannelsFirst
           )
         }
 
@@ -1173,6 +1280,7 @@ private fun SettingsToggleRow(
   subtitle: String,
   checked: Boolean,
   tag: String,
+  enabled: Boolean = true,
   onCheckedChange: (Boolean) -> Unit
 ) {
   val colors = ScuttleTheme.colors
@@ -1184,12 +1292,21 @@ private fun SettingsToggleRow(
     horizontalArrangement = Arrangement.SpaceBetween
   ) {
     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-      Text(text = title, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
-      Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
+        color = if (enabled) colors.textPrimary else colors.textMuted
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (enabled) colors.textMuted else colors.textMuted.copy(alpha = 0.65f)
+      )
     }
     Switch(
       checked = checked,
       onCheckedChange = onCheckedChange,
+      enabled = enabled,
       colors = SwitchDefaults.colors(
         checkedThumbColor = colors.onAccent,
         checkedTrackColor = colors.live

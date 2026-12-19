@@ -192,11 +192,30 @@ class CredentialSecurityAndBackupTest {
       IgnoreEntryEntity(id = 1L, pattern = "spammer!*@*", serverId = null),
       IgnoreEntryEntity(id = 2L, pattern = "troll", serverId = 10L)
     )
+    val defaultSettings = AppSettings()
+    assertTrue("closeKeyboardOnSend should default to true", defaultSettings.closeKeyboardOnSend)
+    assertTrue("sortChannelsAlphabetically should default to true", defaultSettings.sortChannelsAlphabetically)
+    assertFalse("sortAutoJoinChannelsFirst should default to false", defaultSettings.sortAutoJoinChannelsFirst)
+    assertTrue("use24HourClock should default to true", defaultSettings.use24HourClock)
+    assertFalse("showSeconds should default to false", defaultSettings.showSeconds)
+    assertFalse("showUserModeSymbols should default to false", defaultSettings.showUserModeSymbols)
+    assertTrue("colorizeNicknames should default to true", defaultSettings.colorizeNicknames)
+    assertFalse("collapseJoinPartEvents should default to false", defaultSettings.collapseJoinPartEvents)
+    assertTrue("suggestNicknamesAsYouType should default to true", defaultSettings.suggestNicknamesAsYouType)
     val settings = AppSettings(
       themeId = AppThemeId.RETRO_CRT,
       chatFontSizeSp = 15,
       showTimestamps = false,
+      use24HourClock = false,
+      showSeconds = true,
+      showUserModeSymbols = true,
+      colorizeNicknames = false,
+      collapseJoinPartEvents = true,
+      suggestNicknamesAsYouType = false,
       routeNoticesToActiveBuffer = true,
+      closeKeyboardOnSend = false,
+      sortChannelsAlphabetically = false,
+      sortAutoJoinChannelsFirst = true,
       ctcpStealthMode = true,
       defaultQuitMessage = "Peace out"
     )
@@ -238,6 +257,15 @@ class CredentialSecurityAndBackupTest {
     assertEquals(0, restoredWithPw.ignoreEntries[1].serverIndex)
     assertEquals(AppThemeId.RETRO_CRT, restoredWithPw.settings.themeId)
     assertEquals(15, restoredWithPw.settings.chatFontSizeSp)
+    assertFalse(restoredWithPw.settings.closeKeyboardOnSend)
+    assertFalse(restoredWithPw.settings.sortChannelsAlphabetically)
+    assertTrue(restoredWithPw.settings.sortAutoJoinChannelsFirst)
+    assertFalse(restoredWithPw.settings.use24HourClock)
+    assertTrue(restoredWithPw.settings.showSeconds)
+    assertTrue(restoredWithPw.settings.showUserModeSymbols)
+    assertFalse(restoredWithPw.settings.colorizeNicknames)
+    assertTrue(restoredWithPw.settings.collapseJoinPartEvents)
+    assertFalse(restoredWithPw.settings.suggestNicknamesAsYouType)
     assertTrue(restoredWithPw.settings.ctcpStealthMode)
 
     // 2. Export WITHOUT passwords strips secrets cleanly
@@ -443,5 +471,50 @@ class CredentialSecurityAndBackupTest {
     assertFalse(parsedLegacy.logsIncluded)
     assertTrue(parsedLegacy.chatLogs.isEmpty())
     assertEquals(1, parsedLegacy.servers.size)
+    assertTrue(parsedLegacy.settings.sortChannelsAlphabetically)
+    assertFalse(parsedLegacy.settings.sortAutoJoinChannelsFirst)
+    assertTrue(parsedLegacy.settings.use24HourClock)
+    assertFalse(parsedLegacy.settings.showSeconds)
+    assertFalse(parsedLegacy.settings.showUserModeSymbols)
+    assertTrue(parsedLegacy.settings.colorizeNicknames)
+    assertFalse(parsedLegacy.settings.collapseJoinPartEvents)
+    assertTrue(parsedLegacy.settings.suggestNicknamesAsYouType)
+  }
+
+  @Test
+  fun serverProfileAutoJoinTogglePreservesKeysAndHandlesCaseInsensitively() {
+    val base = ServerProfileEntity(
+      id = 1L,
+      name = "2600net",
+      host = "irc.scuttled.net",
+      nickname = "phreak",
+      altNickname = "phreak_",
+      username = "phreak",
+      realName = "Phreak",
+      autoJoinChannels = "##2600, #Ops secretkey"
+    )
+
+    assertTrue(base.isAutoJoinChannel("##2600"))
+    assertTrue(base.isAutoJoinChannel("#ops"))
+    assertFalse(base.isAutoJoinChannel("#linux"))
+
+    // Adding a new channel appends it while preserving existing channel keys
+    val (afterAdd, addedFlag) = base.withToggledAutoJoinChannel("#Linux")
+    assertTrue(addedFlag)
+    assertEquals("##2600, #Ops secretkey, #Linux", afterAdd.autoJoinChannels)
+    assertTrue(afterAdd.isAutoJoinChannel("#linux"))
+
+    // Removing a channel is case-insensitive and leaves unrelated entries + keys intact
+    val (afterRemove, removedFlag) = afterAdd.withToggledAutoJoinChannel("##2600")
+    assertFalse(removedFlag)
+    assertEquals("#Ops secretkey, #Linux", afterRemove.autoJoinChannels)
+    assertFalse(afterRemove.isAutoJoinChannel("##2600"))
+    assertEquals(listOf("#Ops" to "secretkey", "#Linux" to null), afterRemove.parsedAutoJoinChannels())
+
+    // Missing # prefix is normalized, and & local channels keep their & prefix
+    val (afterLocalAdd, localAdded) = afterRemove.withToggledAutoJoinChannel("&local")
+    assertTrue(localAdded)
+    assertTrue(afterLocalAdd.isAutoJoinChannel("&LOCAL"))
+    assertEquals("#Ops secretkey, #Linux, &local", afterLocalAdd.autoJoinChannels)
   }
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -65,25 +67,28 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.db.ChatLogEntity
 import com.example.data.db.MessageType
 import com.example.data.prefs.AppSettings
 import com.example.irc.ChannelUser
+import com.example.irc.ChatDisplayHelpers
+import com.example.irc.ChatFeedItem
 import com.example.irc.ConnectionStatus
 import com.example.irc.MircFormatting
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ScuttleTheme
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -130,14 +135,26 @@ fun ChatMessageRow(
   settings: AppSettings,
   showFullDate: Boolean = false,
   bufferTag: String? = null,
+  nickPrefixes: Map<String, Char> = emptyMap(),
   onLongPress: (ChatLogEntity) -> Unit,
   onNickTap: (String) -> Unit
 ) {
   val colors = ScuttleTheme.colors
   val type = remember(log.messageType) { MessageType.fromString(log.messageType) }
-  val timeText = remember(log.timestamp, showFullDate) {
-    val pattern = if (showFullDate) "MM-dd HH:mm" else "HH:mm"
-    SimpleDateFormat(pattern, Locale.US).format(Date(log.timestamp))
+  val timeText = remember(log.timestamp, showFullDate, settings.use24HourClock, settings.showSeconds) {
+    ChatDisplayHelpers.formatChatTimestamp(
+      timestampMs = log.timestamp,
+      use24HourClock = settings.use24HourClock,
+      showSeconds = settings.showSeconds,
+      showFullDate = showFullDate
+    )
+  }
+  val modeSymbol = remember(log.senderNick, nickPrefixes, settings.showUserModeSymbols) {
+    if (settings.showUserModeSymbols && log.senderNick.isNotBlank()) {
+      nickPrefixes[log.senderNick.lowercase(Locale.ROOT)]
+    } else {
+      null
+    }
   }
 
   val isCtcpLine = remember(log.rawContent, type) {
@@ -178,7 +195,17 @@ fun ChatMessageRow(
     )
   }
 
-  val lineText = remember(log, settings.showTimestamps, timeText, bufferTag, parsedBody, type, colors) {
+  val lineText = remember(
+    log,
+    settings.showTimestamps,
+    settings.colorizeNicknames,
+    modeSymbol,
+    timeText,
+    bufferTag,
+    parsedBody,
+    type,
+    colors
+  ) {
     buildAnnotatedString {
       if (settings.showTimestamps) {
         withStyle(SpanStyle(color = colors.textMuted)) {
@@ -196,8 +223,17 @@ fun ChatMessageRow(
 
       when (type) {
         MessageType.PRIVMSG -> {
-          val nColor = if (log.isOutgoing) colors.accent else MircFormatting.nickColor(log.senderNick, colors.isDark)
+          val nColor = if (settings.colorizeNicknames) {
+            if (log.isOutgoing) colors.accent else MircFormatting.nickColor(log.senderNick, colors.isDark)
+          } else {
+            colors.textPrimary
+          }
           withStyle(SpanStyle(color = colors.textMuted)) { append("<") }
+          if (modeSymbol != null) {
+            withStyle(SpanStyle(color = colors.live, fontWeight = FontWeight.Bold)) {
+              append(modeSymbol)
+            }
+          }
           withStyle(SpanStyle(color = nColor, fontWeight = FontWeight.Bold)) {
             append(log.senderNick)
           }
@@ -205,8 +241,17 @@ fun ChatMessageRow(
           append(parsedBody)
         }
         MessageType.ACTION -> {
-          val nColor = if (log.isOutgoing) colors.accent else MircFormatting.nickColor(log.senderNick, colors.isDark)
+          val nColor = if (settings.colorizeNicknames) {
+            if (log.isOutgoing) colors.accent else MircFormatting.nickColor(log.senderNick, colors.isDark)
+          } else {
+            colors.textPrimary
+          }
           withStyle(SpanStyle(color = colors.mention, fontWeight = FontWeight.Bold)) { append("* ") }
+          if (modeSymbol != null) {
+            withStyle(SpanStyle(color = colors.live, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
+              append(modeSymbol)
+            }
+          }
           withStyle(SpanStyle(color = nColor, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
             append(log.senderNick)
             append(" ")
@@ -292,6 +337,95 @@ fun ChatMessageRow(
       lineHeight = (settings.chatFontSizeSp + 6).sp,
       color = baseColor
     )
+  }
+}
+
+@Composable
+fun CollapsedPresenceGroupRow(
+  group: ChatFeedItem.CollapsedPresenceGroup,
+  expanded: Boolean,
+  settings: AppSettings,
+  onToggleExpand: () -> Unit,
+  onLongPress: (ChatLogEntity) -> Unit,
+  onNickTap: (String) -> Unit
+) {
+  val colors = ScuttleTheme.colors
+  val summary = remember(group.events) { ChatDisplayHelpers.summarizePresenceEvents(group.events) }
+  val latestTimestamp = group.events.lastOrNull()?.timestamp ?: 0L
+  val timeText = remember(latestTimestamp, settings.use24HourClock, settings.showSeconds) {
+    ChatDisplayHelpers.formatChatTimestamp(
+      timestampMs = latestTimestamp,
+      use24HourClock = settings.use24HourClock,
+      showSeconds = settings.showSeconds
+    )
+  }
+  val toggleCd = if (expanded) {
+    stringResource(R.string.cd_collapse_presence_group, group.events.size)
+  } else {
+    stringResource(R.string.cd_expand_presence_group, summary)
+  }
+
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 38.dp)
+        .clickable(onClick = onToggleExpand)
+        .padding(horizontal = 12.dp, vertical = 4.dp)
+        .semantics(mergeDescendants = true) { contentDescription = toggleCd }
+        .testTag("collapsed_presence_${group.groupKey}"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      if (settings.showTimestamps) {
+        Text(
+          text = timeText,
+          fontFamily = JetBrainsMonoFamily,
+          fontSize = settings.chatFontSizeSp.sp,
+          color = colors.textMuted
+        )
+      }
+      Icon(
+        imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = colors.textMuted,
+        modifier = Modifier.size(16.dp)
+      )
+      Text(
+        text = if (expanded) "Hide $summary" else summary,
+        fontFamily = JetBrainsMonoFamily,
+        fontSize = (settings.chatFontSizeSp - 1).coerceAtLeast(10).sp,
+        fontStyle = FontStyle.Italic,
+        color = colors.textMuted,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f)
+      )
+    }
+
+    if (expanded) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 10.dp)
+          .drawBehind {
+            drawRect(
+              color = colors.border,
+              topLeft = Offset.Zero,
+              size = Size(2.dp.toPx(), size.height)
+            )
+          }
+      ) {
+        group.events.forEach { entry ->
+          ChatMessageRow(
+            log = entry,
+            settings = settings,
+            onLongPress = onLongPress,
+            onNickTap = onNickTap
+          )
+        }
+      }
+    }
   }
 }
 
@@ -488,6 +622,8 @@ fun JoinChannelDialog(
 fun UserActionSheet(
   user: ChannelUser,
   isIgnored: Boolean,
+  showUserModeSymbols: Boolean = false,
+  colorizeNicknames: Boolean = true,
   onPrivateMessage: () -> Unit,
   onWhois: () -> Unit,
   onInsertMention: () -> Unit,
@@ -509,11 +645,11 @@ fun UserActionSheet(
         modifier = Modifier.padding(bottom = 12.dp)
       ) {
         Text(
-          text = user.displayLabel(),
+          text = if (showUserModeSymbols) user.displayLabel() else user.nick,
           fontFamily = JetBrainsMonoFamily,
           fontWeight = FontWeight.Bold,
           fontSize = 18.sp,
-          color = MircFormatting.nickColor(user.nick, colors.isDark)
+          color = if (colorizeNicknames) MircFormatting.nickColor(user.nick, colors.isDark) else colors.textPrimary
         )
         Spacer(modifier = Modifier.width(8.dp))
         if (user.prefix != null) {
