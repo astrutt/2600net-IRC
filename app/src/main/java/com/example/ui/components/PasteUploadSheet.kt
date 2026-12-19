@@ -31,7 +31,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -102,9 +105,14 @@ fun PasteUploadBottomSheet(
   initialText: String,
   uploadState: PasteUploadState,
   pasteHistory: List<PasteHistoryEntity>,
-  onPickMedia: (description: String) -> Unit,
-  onPickAnyFile: (description: String) -> Unit,
-  onUploadText: (content: String, language: String, description: String) -> Unit,
+  isPublicDefault: Boolean,
+  isDeadDropDefault: Boolean,
+  onChangePublic: (Boolean) -> Unit,
+  onChangeDeadDrop: (Boolean) -> Unit,
+  onPickMedia: (description: String, isPublic: Boolean, isDeadDrop: Boolean) -> Unit,
+  onPickAnyFile: (description: String, isPublic: Boolean, isDeadDrop: Boolean) -> Unit,
+  onUploadText: (content: String, language: String, description: String, isPublic: Boolean, isDeadDrop: Boolean) -> Unit,
+  onToggleVisibility: (PasteHistoryEntity) -> Unit,
   onCancelUpload: () -> Unit,
   onClearError: () -> Unit,
   onInsertPaste: (url: String, description: String) -> Unit,
@@ -122,7 +130,9 @@ fun PasteUploadBottomSheet(
   var textDraft by remember(initialText) { mutableStateOf(initialText) }
   var selectedLang by remember { mutableStateOf("") }
   var pendingDeleteEntry by remember { mutableStateOf<PasteHistoryEntity?>(null) }
+  var pendingOpenDeadDropEntry by remember { mutableStateOf<PasteHistoryEntity?>(null) }
 
+  val effectivePublic = !isDeadDropDefault && isPublicDefault
   val isUploading = uploadState is PasteUploadState.Uploading
 
   ModalBottomSheet(
@@ -380,6 +390,110 @@ fun PasteUploadBottomSheet(
             )
           }
 
+          // Visibility (Unlisted/Public) & Dead Drop controls
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = "VISIBILITY & OPTIONS",
+              fontFamily = JetBrainsMonoFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = 11.sp,
+              color = colors.textSecondary
+            )
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              FilterChip(
+                selected = !isDeadDropDefault && !isPublicDefault,
+                onClick = { onChangePublic(false) },
+                enabled = !isUploading && !isDeadDropDefault,
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.Default.VisibilityOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                  )
+                },
+                label = { Text("Unlisted", fontSize = 12.sp, fontFamily = JetBrainsMonoFamily) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = colors.accentContainer,
+                  selectedLabelColor = colors.accent,
+                  selectedLeadingIconColor = colors.accent
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("paste_visibility_unlisted_chip")
+              )
+              FilterChip(
+                selected = effectivePublic,
+                onClick = { onChangePublic(true) },
+                enabled = !isUploading && !isDeadDropDefault,
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.Default.Public,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                  )
+                },
+                label = { Text("Public", fontSize = 12.sp, fontFamily = JetBrainsMonoFamily) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = colors.liveContainer,
+                  selectedLabelColor = colors.live,
+                  selectedLeadingIconColor = colors.live
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("paste_visibility_public_chip")
+              )
+              FilterChip(
+                selected = isDeadDropDefault,
+                onClick = { onChangeDeadDrop(!isDeadDropDefault) },
+                enabled = !isUploading,
+                leadingIcon = {
+                  Icon(
+                    imageVector = Icons.Default.LocalFireDepartment,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                  )
+                },
+                label = { Text("Dead drop", fontSize = 12.sp, fontFamily = JetBrainsMonoFamily) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = colors.mentionContainer,
+                  selectedLabelColor = colors.mention,
+                  selectedLeadingIconColor = colors.mention
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("paste_dead_drop_chip")
+              )
+            }
+            if (isDeadDropDefault) {
+              Surface(
+                color = colors.mentionContainer,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, colors.mention.copy(alpha = 0.5f)),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("paste_dead_drop_warning")
+              ) {
+                Text(
+                  text = "Burn after read: opens once, then deleted. Link previews/bots consume it immediately. Always unlisted.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = colors.mention,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+              }
+            }
+            Text(
+              text = "Limits: text 500 KB · img 10 MB · video/file 50 MB · 200 MB/day",
+              style = MaterialTheme.typography.labelSmall,
+              color = colors.textMuted
+            )
+          }
+
           // Media & File Pickers Row
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -387,22 +501,22 @@ fun PasteUploadBottomSheet(
           ) {
             PickerActionCard(
               title = "Photo / Video / GIF",
-              subtitle = "Gallery & GIFs",
+              subtitle = "Img 10 MB · Vid 50 MB",
               icon = Icons.Default.PermMedia,
               accentColor = colors.live,
               enabled = !isUploading,
               tag = "paste_pick_media_button",
-              onClick = { onPickMedia(descriptionDraft) },
+              onClick = { onPickMedia(descriptionDraft, effectivePublic, isDeadDropDefault) },
               modifier = Modifier.weight(1f)
             )
             PickerActionCard(
               title = "Any File",
-              subtitle = "Logs, PDFs, ZIPs",
+              subtitle = "Logs, PDFs, Audio, ZIPs",
               icon = Icons.Default.AttachFile,
               accentColor = colors.accent,
               enabled = !isUploading,
               tag = "paste_pick_file_button",
-              onClick = { onPickAnyFile(descriptionDraft) },
+              onClick = { onPickAnyFile(descriptionDraft, effectivePublic, isDeadDropDefault) },
               modifier = Modifier.weight(1f)
             )
           }
@@ -505,7 +619,7 @@ fun PasteUploadBottomSheet(
           }
 
           Button(
-            onClick = { onUploadText(textDraft, selectedLang, descriptionDraft) },
+            onClick = { onUploadText(textDraft, selectedLang, descriptionDraft, effectivePublic, isDeadDropDefault) },
             enabled = !isUploading && textDraft.isNotBlank(),
             colors = ButtonDefaults.buttonColors(
               containerColor = colors.accent,
@@ -573,13 +687,18 @@ fun PasteUploadBottomSheet(
                   onInsertPaste(entry.url, entry.description)
                   onDismiss()
                 },
+                onToggleVisibility = { onToggleVisibility(entry) },
                 onCopy = {
                   clipboard.setText(AnnotatedString(entry.url))
                   onCopyUrl(entry.url)
                 },
                 onOpen = {
                   if (ScuttledPasteParser.isValidScuttledPasteUrl(entry.url)) {
-                    runCatching { uriHandler.openUri(entry.url) }
+                    if (entry.isDeadDrop) {
+                      pendingOpenDeadDropEntry = entry
+                    } else {
+                      runCatching { uriHandler.openUri(entry.url) }
+                    }
                   }
                 },
                 onRequestDelete = { pendingDeleteEntry = entry }
@@ -631,6 +750,48 @@ fun PasteUploadBottomSheet(
       },
       dismissButton = {
         TextButton(onClick = { pendingDeleteEntry = null }) {
+          Text("Cancel", color = colors.textSecondary)
+        }
+      }
+    )
+  }
+
+  pendingOpenDeadDropEntry?.let { entry ->
+    AlertDialog(
+      onDismissRequest = { pendingOpenDeadDropEntry = null },
+      containerColor = colors.surface,
+      title = {
+        Text(
+          text = "Open dead drop?",
+          color = colors.mention,
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Text(
+          text = "Opening ${entry.url} will consume and permanently delete this dead drop after its first view.",
+          color = colors.textSecondary
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (ScuttledPasteParser.isValidScuttledPasteUrl(entry.url)) {
+              runCatching { uriHandler.openUri(entry.url) }
+            }
+            pendingOpenDeadDropEntry = null
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = colors.mention,
+            contentColor = colors.onAccent
+          ),
+          modifier = Modifier.testTag("confirm_open_dead_drop_button")
+        ) {
+          Text("Open Anyway", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingOpenDeadDropEntry = null }) {
           Text("Cancel", color = colors.textSecondary)
         }
       }
@@ -694,6 +855,7 @@ private fun PasteHistoryRow(
   entry: PasteHistoryEntity,
   enabled: Boolean,
   onInsert: () -> Unit,
+  onToggleVisibility: () -> Unit,
   onCopy: () -> Unit,
   onOpen: () -> Unit,
   onRequestDelete: () -> Unit
@@ -710,11 +872,12 @@ private fun PasteHistoryRow(
     SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(entry.createdAt))
   }
   val sizeStr = remember(entry.sizeBytes) { ScuttledPasteParser.formatByteSize(entry.sizeBytes) }
+  val canManageVisibility = !entry.isDeadDrop && !entry.deleteToken.isNullOrBlank()
 
   Surface(
     color = colors.surfaceElevated,
     shape = RoundedCornerShape(10.dp),
-    border = BorderStroke(1.dp, colors.border),
+    border = BorderStroke(1.dp, if (entry.isDeadDrop) colors.mention.copy(alpha = 0.5f) else colors.border),
     modifier = Modifier
       .fillMaxWidth()
       .testTag("paste_history_item_${entry.id}")
@@ -726,7 +889,7 @@ private fun PasteHistoryRow(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         Surface(color = badgeBg, shape = RoundedCornerShape(4.dp)) {
           Text(
@@ -735,6 +898,21 @@ private fun PasteHistoryRow(
             fontWeight = FontWeight.Bold,
             fontSize = 10.sp,
             color = badgeFg,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+          )
+        }
+        val (statusLabel, statusBg, statusFg) = when {
+          entry.isDeadDrop -> Triple("DEAD DROP", colors.mentionContainer, colors.mention)
+          entry.isPublic -> Triple("PUBLIC", colors.liveContainer, colors.live)
+          else -> Triple("UNLISTED", colors.canvas, colors.textMuted)
+        }
+        Surface(color = statusBg, shape = RoundedCornerShape(4.dp)) {
+          Text(
+            text = statusLabel,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            color = statusFg,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
           )
         }
@@ -748,8 +926,16 @@ private fun PasteHistoryRow(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f)
         )
+      }
+
+      val metaParts = listOfNotNull(
+        sizeStr.takeIf { it.isNotEmpty() },
+        dateStr,
+        entry.expiresAt.takeIf { it.isNotBlank() }?.let { "exp $it" }
+      )
+      if (metaParts.isNotEmpty()) {
         Text(
-          text = listOfNotNull(sizeStr.takeIf { it.isNotEmpty() }, dateStr).joinToString(" · "),
+          text = metaParts.joinToString(" · "),
           style = MaterialTheme.typography.labelSmall,
           color = colors.textMuted
         )
@@ -780,15 +966,47 @@ private fun PasteHistoryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
       ) {
-        OutlinedButton(
-          onClick = onInsert,
-          enabled = enabled,
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
           modifier = Modifier
-            .heightIn(min = 40.dp)
-            .testTag("paste_history_insert_${entry.id}")
+            .weight(1f)
+            .horizontalScroll(rememberScrollState())
         ) {
-          Text("Insert Link", fontSize = 12.sp, color = colors.accent, fontWeight = FontWeight.SemiBold)
+          OutlinedButton(
+            onClick = onInsert,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("paste_history_insert_${entry.id}")
+          ) {
+            Text(
+              text = "Insert Link",
+              fontSize = 11.sp,
+              color = colors.accent,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1
+            )
+          }
+          if (canManageVisibility) {
+            OutlinedButton(
+              onClick = onToggleVisibility,
+              enabled = enabled,
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("paste_history_visibility_${entry.id}")
+            ) {
+              Text(
+                text = if (entry.isPublic) "Make Unlisted" else "Make Public",
+                fontSize = 11.sp,
+                color = if (entry.isPublic) colors.textSecondary else colors.live,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+              )
+            }
+          }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -812,21 +1030,23 @@ private fun PasteHistoryRow(
             Icon(
               imageVector = Icons.AutoMirrored.Filled.OpenInNew,
               contentDescription = stringResource(R.string.cd_open_paste_url),
-              tint = colors.textSecondary,
+              tint = if (entry.isDeadDrop) colors.mention else colors.textSecondary,
               modifier = Modifier.size(18.dp)
             )
           }
-          IconButton(
-            onClick = onRequestDelete,
-            enabled = enabled,
-            modifier = Modifier.testTag("paste_history_delete_${entry.id}")
-          ) {
-            Icon(
-              imageVector = Icons.Default.DeleteOutline,
-              contentDescription = stringResource(R.string.cd_delete_paste),
-              tint = colors.alert,
-              modifier = Modifier.size(18.dp)
-            )
+          if (!entry.isDeadDrop) {
+            IconButton(
+              onClick = onRequestDelete,
+              enabled = enabled,
+              modifier = Modifier.testTag("paste_history_delete_${entry.id}")
+            ) {
+              Icon(
+                imageVector = Icons.Default.DeleteOutline,
+                contentDescription = stringResource(R.string.cd_delete_paste),
+                tint = colors.alert,
+                modifier = Modifier.size(18.dp)
+              )
+            }
           }
         }
       }

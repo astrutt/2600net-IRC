@@ -216,6 +216,9 @@ interface PasteHistoryDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insert(entry: PasteHistoryEntity): Long
 
+  @Query("UPDATE paste_history SET isPublic = :isPublic WHERE id = :id")
+  suspend fun updateVisibility(id: Long, isPublic: Boolean)
+
   @Query("DELETE FROM paste_history WHERE id = :id")
   suspend fun deleteById(id: Long)
 

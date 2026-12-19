@@ -59,7 +59,7 @@ A multi-server Android IRC client built with **Kotlin** and **Jetpack Compose (M
 - Configurable **CTCP stealth mode** and **flood protection** (max 3 replies per sender / 6 replies per server per 10-second window).
 - Custom global and per-server **ignore rules** (nick or hostmask) and **highlight words**.
 - **Local Room database logging** with per-server defaults and per-channel overrides (`/log on|off|default`), plus log browsing and export.
-- Integrated **[scuttled.net/paste](https://scuttled.net/paste/)** uploader supporting text snippets and file uploads (100 MB client safety cap), long-paste upload prompts, and saved upload history with deletion tokens.
+- Integrated **[scuttled.net/paste](https://scuttled.net/paste/)** uploader (aligned with `v1.1.5`) supporting text pastes (`500 KB`), images (`10 MB`), video/GIFs (`50 MB`), and any file/audio (`50 MB`), with **Unlisted (default) / Public** visibility switching, **dead drop (burn after read)** support, long-paste prompts, expiry display, and saved deletion tokens.
 
 ### Themes
 Seven built-in palettes with instant switching:

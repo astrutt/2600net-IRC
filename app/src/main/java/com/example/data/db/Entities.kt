@@ -190,6 +190,9 @@ data class PasteHistoryEntity(
   val mimeType: String = "text/plain",
   val sizeBytes: Long = 0L,
   val language: String = "",
+  val isPublic: Boolean = false,
+  val isDeadDrop: Boolean = false,
+  val expiresAt: String = "",
   val createdAt: Long = System.currentTimeMillis()
 )
 

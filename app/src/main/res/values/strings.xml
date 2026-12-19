@@ -36,6 +36,7 @@
     <string name="cd_open_paste_url">Open paste link in browser</string>
     <string name="cd_delete_paste">Delete paste</string>
     <string name="cd_clear_paste_description">Clear description</string>
+    <string name="cd_toggle_paste_visibility">Toggle paste visibility between public and unlisted</string>
     <string name="cd_server_ping">Server ping %1$s</string>
     <string name="cd_clear_away">Away status active. Tap to clear away</string>
     <string name="cd_channel_auto_join_on">%1$s saved to auto-join. Long press to remove</string>

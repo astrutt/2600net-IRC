@@ -313,6 +313,10 @@ class IrcRepository(
     return pasteHistoryDao.insert(entry)
   }
 
+  suspend fun updatePasteVisibility(id: Long, isPublic: Boolean) {
+    pasteHistoryDao.updateVisibility(id, isPublic)
+  }
+
   suspend fun deletePasteHistory(id: Long) {
     pasteHistoryDao.deleteById(id)
   }

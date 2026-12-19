@@ -113,6 +113,8 @@ private fun ScuttleIrcRoot(
   val highlightWords by viewModel.highlightWords.collectAsStateWithLifecycle()
   val ignoreEntries by viewModel.ignoreEntries.collectAsStateWithLifecycle()
   val pasteHistory by viewModel.pasteHistory.collectAsStateWithLifecycle()
+  val pasteLastPublic by viewModel.pasteLastPublic.collectAsStateWithLifecycle()
+  val pasteLastDeadDrop by viewModel.pasteLastDeadDrop.collectAsStateWithLifecycle()
   val pasteUploadState by viewModel.pasteUploadState.collectAsStateWithLifecycle()
   val backupState by viewModel.backupState.collectAsStateWithLifecycle()
   val collapsedServerIds by viewModel.collapsedServerIds.collectAsStateWithLifecycle()
@@ -150,6 +152,8 @@ private fun ScuttleIrcRoot(
         bufferLoggingOverrides = bufferLoggingOverrides,
         ignoreEntries = ignoreEntries,
         pasteHistory = pasteHistory,
+        pasteLastPublic = pasteLastPublic,
+        pasteLastDeadDrop = pasteLastDeadDrop,
         pasteUploadState = pasteUploadState,
         uploadedPasteUrls = viewModel.uploadedPasteUrls,
         settings = settings,
@@ -166,8 +170,11 @@ private fun ScuttleIrcRoot(
         onSendWhois = viewModel::sendWhois,
         onToggleIgnore = viewModel::toggleIgnoreNick,
         onSendMessage = viewModel::sendMessage,
+        onSetPasteVisibility = viewModel::setPasteUploadVisibility,
+        onSetPasteDeadDrop = viewModel::setPasteUploadDeadDrop,
         onUploadPasteText = viewModel::uploadPasteText,
         onUploadPasteUri = viewModel::uploadPasteUri,
+        onTogglePasteVisibility = viewModel::togglePasteEntryVisibility,
         onCancelPasteUpload = viewModel::cancelPasteUpload,
         onClearPasteError = viewModel::clearPasteError,
         onDeletePasteEntry = viewModel::deletePasteEntry,

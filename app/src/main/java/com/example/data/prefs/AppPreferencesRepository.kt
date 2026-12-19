@@ -74,6 +74,8 @@ class AppPreferencesRepository(private val context: Context) {
     val CTCP_USERINFO_REPLY = stringPreferencesKey("ctcp_userinfo_reply")
     val COLLAPSED_SERVER_IDS = stringSetPreferencesKey("collapsed_server_ids")
     val COLLAPSED_CHANNEL_GROUP_SERVER_IDS = stringSetPreferencesKey("collapsed_channel_group_server_ids")
+    val PASTE_LAST_PUBLIC = booleanPreferencesKey("paste_last_public")
+    val PASTE_LAST_DEAD_DROP = booleanPreferencesKey("paste_last_dead_drop")
   }
 
   val settingsFlow: Flow<AppSettings> = context.scuttleDataStore.data.map { prefs ->
@@ -111,6 +113,22 @@ class AppPreferencesRepository(private val context: Context) {
 
   val collapsedChannelGroupServerIdsFlow: Flow<Set<Long>> = context.scuttleDataStore.data.map { prefs ->
     prefs[Keys.COLLAPSED_CHANNEL_GROUP_SERVER_IDS].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+  }
+
+  val pasteLastPublicFlow: Flow<Boolean> = context.scuttleDataStore.data.map { prefs ->
+    prefs[Keys.PASTE_LAST_PUBLIC] ?: false
+  }
+
+  val pasteLastDeadDropFlow: Flow<Boolean> = context.scuttleDataStore.data.map { prefs ->
+    prefs[Keys.PASTE_LAST_DEAD_DROP] ?: false
+  }
+
+  suspend fun setPasteLastPublic(isPublic: Boolean) {
+    context.scuttleDataStore.edit { it[Keys.PASTE_LAST_PUBLIC] = isPublic }
+  }
+
+  suspend fun setPasteLastDeadDrop(deadDrop: Boolean) {
+    context.scuttleDataStore.edit { it[Keys.PASTE_LAST_DEAD_DROP] = deadDrop }
   }
 
   suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()

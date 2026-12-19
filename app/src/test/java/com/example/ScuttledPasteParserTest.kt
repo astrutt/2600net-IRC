@@ -142,4 +142,83 @@ class ScuttledPasteParserTest {
       ScuttledPasteParser.formatChatInsertion(url, "  2600 meetup\nphoto ")
     )
   }
+
+  @Test
+  fun parseJsonV115Response_extractsPublicDeadDropTypeSizeAndExpiry() {
+    val json = """
+      {
+        "url": "https:\/\/scuttled.net\/paste\/p-bright-fox",
+        "slug": "p-bright-fox",
+        "type": "paste",
+        "size": 1234,
+        "expires": "2027-03-19T12:00:00Z",
+        "public": true,
+        "dead_drop": false,
+        "token": "tok_v115"
+      }
+    """.trimIndent()
+    val res = ScuttledPasteParser.parseUploadResponse(json)
+    assertEquals("https://scuttled.net/paste/p-bright-fox", res.publicUrl)
+    assertEquals("p-bright-fox", res.slug)
+    assertEquals("paste", res.serverType)
+    assertEquals(1234L, res.sizeBytes)
+    assertEquals("2027-03-19", res.expiresAt)
+    assertTrue(res.isPublic)
+    assertFalse(res.isDeadDrop)
+    assertEquals("tok_v115", res.deleteToken)
+  }
+
+  @Test
+  fun parseDeadDrop_forcesUnlistedAndReadsHeaders() {
+    val headerRes = ScuttledPasteParser.parseUploadResponse(
+      body = "https://scuttled.net/paste/p-secret",
+      headers = mapOf(
+        "X-Public" to "1",
+        "X-Dead-Drop" to "1"
+      )
+    )
+    assertTrue(headerRes.isDeadDrop)
+    assertFalse(headerRes.isPublic)
+
+    val jsonRes = ScuttledPasteParser.parseUploadResponse(
+      """{"url":"https://scuttled.net/paste/p-once","public":true,"dead_drop":true}"""
+    )
+    assertTrue(jsonRes.isDeadDrop)
+    assertFalse(jsonRes.isPublic)
+  }
+
+  @Test
+  fun parseVisibilityFlag_supportsJsonAndHeader() {
+    assertEquals(true, ScuttledPasteParser.parseVisibilityFlag("""{"public":true}"""))
+    assertEquals(false, ScuttledPasteParser.parseVisibilityFlag("""{"public":false}"""))
+    assertEquals(true, ScuttledPasteParser.parseVisibilityFlag("ok", mapOf("X-Public" to "1")))
+    assertEquals(false, ScuttledPasteParser.parseVisibilityFlag("ok", mapOf("X-Public" to "0")))
+    assertNull(ScuttledPasteParser.parseVisibilityFlag("ok"))
+  }
+
+  @Test
+  fun buildManageUrl_validatesSlugAndBlocksTraversal() {
+    assertEquals("https://scuttled.net/paste/i-cat-nap", ScuttledPasteParser.buildManageUrl("i-cat-nap"))
+    assertNull(ScuttledPasteParser.buildManageUrl("../admin"))
+    assertNull(ScuttledPasteParser.buildManageUrl("p-abc?token=1"))
+    assertNull(ScuttledPasteParser.buildManageUrl("   "))
+  }
+
+  @Test
+  fun v115LimitsAndExpandedFormats_matchServerDocumentation() {
+    assertEquals(500L * 1024L, ScuttledPasteParser.maxBytesForUpload(PasteKind.TEXT, isDirectTextPaste = true))
+    assertEquals(50L * 1024L * 1024L, ScuttledPasteParser.maxBytesForUpload(PasteKind.TEXT, isDirectTextPaste = false))
+    assertEquals(10L * 1024L * 1024L, ScuttledPasteParser.maxBytesForUpload(PasteKind.IMAGE, isDirectTextPaste = false))
+    assertEquals(50L * 1024L * 1024L, ScuttledPasteParser.maxBytesForUpload(PasteKind.VIDEO, isDirectTextPaste = false))
+    assertEquals(50L * 1024L * 1024L, ScuttledPasteParser.maxBytesForUpload(PasteKind.FILE, isDirectTextPaste = false))
+
+    assertEquals(PasteKind.IMAGE, ScuttledPasteParser.classifyKind(null, "scan.tiff"))
+    assertEquals(PasteKind.IMAGE, ScuttledPasteParser.classifyKind(null, "photo.heif"))
+    assertEquals(PasteKind.VIDEO, ScuttledPasteParser.classifyKind(null, "clip.ogv"))
+    assertEquals(PasteKind.VIDEO, ScuttledPasteParser.classifyKind(null, "movie.mpg"))
+
+    assertEquals(PasteKind.TEXT, ScuttledPasteParser.mapServerTypeToKind("paste", "application/octet-stream", "script.py"))
+    assertEquals(PasteKind.FILE, ScuttledPasteParser.mapServerTypeToKind("file", "text/plain", "huge.log"))
+    assertEquals(PasteKind.GIF, ScuttledPasteParser.mapServerTypeToKind("video", "image/gif", "anim.gif"))
+  }
 }

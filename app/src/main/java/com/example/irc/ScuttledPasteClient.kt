@@ -29,7 +29,8 @@ sealed interface PasteUploadState {
 
 data class UploadedPasteInsertion(
   val url: String,
-  val description: String = ""
+  val description: String = "",
+  val isDeadDrop: Boolean = false
 )
 
 private class PasteHttpException(
@@ -48,8 +49,8 @@ class ScuttledPasteClient(
 ) {
 
   companion object {
-    private const val MAX_FILE_BYTES = 100L * 1024L * 1024L // 100 MB client safety cap
     private const val STREAM_BUFFER_SIZE = 16 * 1024
+    private const val ACCEPT_JSON = "application/json"
     private val USER_AGENT: String
       get() = AppVersionInfo.pasteUserAgent
   }
@@ -58,23 +59,37 @@ class ScuttledPasteClient(
     content: String,
     language: String = "",
     description: String = "",
+    isPublic: Boolean = false,
+    isDeadDrop: Boolean = false,
     onProgress: (Float) -> Unit = {}
   ): Result<PasteHistoryEntity> = withContext(Dispatchers.IO) {
     runCatching {
       val trimmedCheck = content.trim()
       require(trimmedCheck.isNotEmpty()) { "Paste content cannot be empty." }
       val bytes = content.toByteArray(StandardCharsets.UTF_8)
-      require(bytes.size <= MAX_FILE_BYTES) { "Text paste exceeds maximum upload size." }
+      val maxBytes = ScuttledPasteParser.maxBytesForUpload(PasteKind.TEXT, isDirectTextPaste = true)
+      require(bytes.size <= maxBytes) {
+        "Text paste is too large (${ScuttledPasteParser.formatByteSize(bytes.size.toLong())}). Maximum size is 500 KB."
+      }
 
       onProgress(0.2f)
       val cleanLang = language.trim().lowercase(Locale.ROOT)
       val cleanDescription = ScuttledPasteParser.sanitizeDescription(description)
+      val effectivePublic = !isDeadDrop && isPublic
 
       fun buildTextRequest(includeDescription: Boolean): Request {
         val multipartBuilder = MultipartBody.Builder()
           .setType(MultipartBody.FORM)
           .addFormDataPart("content", content)
-          .addFormDataPart("token", "1")
+        if (!isDeadDrop) {
+          multipartBuilder.addFormDataPart("token", "1")
+        }
+        if (effectivePublic) {
+          multipartBuilder.addFormDataPart("public", "1")
+        }
+        if (isDeadDrop) {
+          multipartBuilder.addFormDataPart("dead_drop", "1")
+        }
         if (cleanLang.isNotEmpty() && cleanLang != "plain" && cleanLang != "text") {
           multipartBuilder.addFormDataPart("lang", cleanLang)
         }
@@ -84,6 +99,7 @@ class ScuttledPasteClient(
         return Request.Builder()
           .url(ScuttledPasteParser.PASTE_ENDPOINT)
           .header("User-Agent", USER_AGENT)
+          .header("Accept", ACCEPT_JSON)
           .post(multipartBuilder.build())
           .build()
       }
@@ -95,16 +111,24 @@ class ScuttledPasteClient(
       )
       onProgress(1f)
 
+      val resolvedKind = ScuttledPasteParser.mapServerTypeToKind(
+        serverType = parsed.serverType,
+        mimeType = "text/plain",
+        fileName = null
+      )
       PasteHistoryEntity(
         url = parsed.publicUrl,
         slug = parsed.slug,
         deleteToken = parsed.deleteToken,
-        kind = PasteKind.TEXT.name,
+        kind = resolvedKind.name,
         label = ScuttledPasteParser.summarizeTextLabel(content),
         description = cleanDescription,
         mimeType = "text/plain",
-        sizeBytes = bytes.size.toLong(),
+        sizeBytes = parsed.sizeBytes ?: bytes.size.toLong(),
         language = cleanLang,
+        isPublic = parsed.isPublic,
+        isDeadDrop = parsed.isDeadDrop || isDeadDrop,
+        expiresAt = parsed.expiresAt,
         createdAt = System.currentTimeMillis()
       )
     }
@@ -114,21 +138,27 @@ class ScuttledPasteClient(
     context: Context,
     uri: Uri,
     description: String = "",
+    isPublic: Boolean = false,
+    isDeadDrop: Boolean = false,
     onProgress: (Float) -> Unit = {}
   ): Result<PasteHistoryEntity> = withContext(Dispatchers.IO) {
     runCatching {
       val resolver = context.contentResolver
       val rawMime = resolver.getType(uri) ?: "application/octet-stream"
       val meta = queryUriMetadata(context, uri, rawMime)
+      val localKind = ScuttledPasteParser.classifyKind(rawMime, meta.fileName)
+      val maxBytes = ScuttledPasteParser.maxBytesForUpload(localKind, isDirectTextPaste = false)
+      val maxLabel = ScuttledPasteParser.maxBytesLabelForUpload(localKind, isDirectTextPaste = false)
 
-      if (meta.sizeBytes > MAX_FILE_BYTES) {
+      if (meta.sizeBytes > maxBytes) {
         throw IllegalArgumentException(
-          "File is too large (${ScuttledPasteParser.formatByteSize(meta.sizeBytes)}). Maximum size is 100 MB."
+          "File is too large (${ScuttledPasteParser.formatByteSize(meta.sizeBytes)}). Maximum size is $maxLabel."
         )
       }
 
       val cleanDescription = ScuttledPasteParser.sanitizeDescription(description)
       val mediaType = rawMime.toMediaTypeOrNull() ?: "application/octet-stream".toMediaTypeOrNull()
+      val effectivePublic = !isDeadDrop && isPublic
       var lastBytesWritten = 0L
 
       fun buildFileRequest(includeDescription: Boolean): Request {
@@ -137,19 +167,30 @@ class ScuttledPasteClient(
           uri = uri,
           mediaType = mediaType,
           expectedBytes = meta.sizeBytes,
+          maxBytes = maxBytes,
+          maxLimitLabel = maxLabel,
           onProgress = onProgress,
           onBytesWritten = { written -> lastBytesWritten = written }
         )
         val multipartBuilder = MultipartBody.Builder()
           .setType(MultipartBody.FORM)
           .addFormDataPart("file", meta.fileName, streamingBody)
-          .addFormDataPart("token", "1")
+        if (!isDeadDrop) {
+          multipartBuilder.addFormDataPart("token", "1")
+        }
+        if (effectivePublic) {
+          multipartBuilder.addFormDataPart("public", "1")
+        }
+        if (isDeadDrop) {
+          multipartBuilder.addFormDataPart("dead_drop", "1")
+        }
         if (includeDescription && cleanDescription.isNotEmpty()) {
           multipartBuilder.addFormDataPart("description", cleanDescription)
         }
         return Request.Builder()
           .url(ScuttledPasteParser.PASTE_ENDPOINT)
           .header("User-Agent", USER_AGENT)
+          .header("Accept", ACCEPT_JSON)
           .post(multipartBuilder.build())
           .build()
       }
@@ -160,19 +201,66 @@ class ScuttledPasteClient(
       )
       onProgress(1f)
 
-      val kind = ScuttledPasteParser.classifyKind(rawMime, meta.fileName)
+      val resolvedKind = ScuttledPasteParser.mapServerTypeToKind(
+        serverType = parsed.serverType,
+        mimeType = rawMime,
+        fileName = meta.fileName
+      )
       PasteHistoryEntity(
         url = parsed.publicUrl,
         slug = parsed.slug,
         deleteToken = parsed.deleteToken,
-        kind = kind.name,
+        kind = resolvedKind.name,
         label = meta.fileName,
         description = cleanDescription,
         mimeType = rawMime,
-        sizeBytes = maxOf(meta.sizeBytes, lastBytesWritten),
+        sizeBytes = parsed.sizeBytes ?: maxOf(meta.sizeBytes, lastBytesWritten),
         language = "",
+        isPublic = parsed.isPublic,
+        isDeadDrop = parsed.isDeadDrop || isDeadDrop,
+        expiresAt = parsed.expiresAt,
         createdAt = System.currentTimeMillis()
       )
+    }
+  }
+
+  suspend fun setPasteVisibility(
+    slug: String,
+    deleteToken: String,
+    isPublic: Boolean
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    runCatching {
+      val manageUrl = ScuttledPasteParser.buildManageUrl(slug)
+        ?: throw IllegalArgumentException("Invalid paste identifier.")
+      val cleanToken = deleteToken.trim()
+      require(cleanToken.isNotEmpty()) { "Missing paste deletion token." }
+
+      val body = MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addFormDataPart("token", cleanToken)
+        .addFormDataPart("public", if (isPublic) "1" else "0")
+        .build()
+
+      val request = Request.Builder()
+        .url(manageUrl)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", ACCEPT_JSON)
+        .post(body)
+        .build()
+
+      httpClient.newCall(request).execute().use { response ->
+        val bodyStr = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+          val snippet = bodyStr.trim().take(160)
+          val detail = if (snippet.isNotEmpty()) ": $snippet" else ""
+          throw IOException("Visibility update failed (HTTP ${response.code})$detail")
+        }
+        val headerMap = mutableMapOf<String, String>()
+        for (i in 0 until response.headers.size) {
+          headerMap[response.headers.name(i)] = response.headers.value(i)
+        }
+        ScuttledPasteParser.parseVisibilityFlag(bodyStr, headerMap) ?: isPublic
+      }
     }
   }
 
@@ -184,6 +272,7 @@ class ScuttledPasteClient(
       val request = Request.Builder()
         .url(deleteUrl)
         .header("User-Agent", USER_AGENT)
+        .header("Accept", ACCEPT_JSON)
         .delete()
         .build()
 
@@ -291,6 +380,8 @@ class ScuttledPasteClient(
     private val uri: Uri,
     private val mediaType: MediaType?,
     private val expectedBytes: Long,
+    private val maxBytes: Long,
+    private val maxLimitLabel: String,
     private val onProgress: (Float) -> Unit,
     private val onBytesWritten: (Long) -> Unit = {}
   ) : RequestBody() {
@@ -315,8 +406,8 @@ class ScuttledPasteClient(
           total += read
           bytesWritten = total
           onBytesWritten(total)
-          if (total > MAX_FILE_BYTES) {
-            throw IOException("File exceeds 100 MB limit.")
+          if (total > maxBytes) {
+            throw IOException("File exceeds $maxLimitLabel limit.")
           }
           val progress = if (expectedBytes > 0L) {
             (total.toFloat() / expectedBytes.toFloat()).coerceIn(0.05f, 0.95f)

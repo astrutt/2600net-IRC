@@ -129,6 +129,12 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
   val pasteHistory: StateFlow<List<PasteHistoryEntity>> = repository.pasteHistoryFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  val pasteLastPublic: StateFlow<Boolean> = preferences.pasteLastPublicFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+  val pasteLastDeadDrop: StateFlow<Boolean> = preferences.pasteLastDeadDropFlow
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
   private val _pasteUploadState = MutableStateFlow<PasteUploadState>(PasteUploadState.Idle)
   val pasteUploadState: StateFlow<PasteUploadState> = _pasteUploadState.asStateFlow()
 
@@ -514,21 +520,48 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun uploadPasteText(content: String, language: String = "", description: String = "") {
+  fun setPasteUploadVisibility(isPublic: Boolean) {
+    viewModelScope.launch { preferences.setPasteLastPublic(isPublic) }
+  }
+
+  fun setPasteUploadDeadDrop(isDeadDrop: Boolean) {
+    viewModelScope.launch { preferences.setPasteLastDeadDrop(isDeadDrop) }
+  }
+
+  fun uploadPasteText(
+    content: String,
+    language: String = "",
+    description: String = "",
+    isPublic: Boolean = pasteLastPublic.value,
+    isDeadDrop: Boolean = pasteLastDeadDrop.value
+  ) {
     if (content.isBlank()) return
     activeUploadJob?.cancel()
     activeUploadJob = viewModelScope.launch {
       _pasteUploadState.value = PasteUploadState.Uploading("text paste", 0.1f)
       try {
-        val result = pasteClient.uploadText(content, language, description) { progress ->
+        val result = pasteClient.uploadText(
+          content = content,
+          language = language,
+          description = description,
+          isPublic = isPublic,
+          isDeadDrop = isDeadDrop
+        ) { progress ->
           _pasteUploadState.value = PasteUploadState.Uploading("text paste", progress)
         }
         result.fold(
           onSuccess = { entry ->
             repository.savePasteHistory(entry)
             _pasteUploadState.value = PasteUploadState.Idle
-            _uploadedPasteUrls.tryEmit(UploadedPasteInsertion(entry.url, entry.description))
-            _snackbarEvents.tryEmit("Uploaded to scuttled.net/paste — review & send")
+            _uploadedPasteUrls.tryEmit(
+              UploadedPasteInsertion(entry.url, entry.description, entry.isDeadDrop)
+            )
+            val msg = if (entry.isDeadDrop) {
+              "Dead drop uploaded — opens once then deleted (avoid link previews)"
+            } else {
+              "Uploaded to scuttled.net/paste — review & send"
+            }
+            _snackbarEvents.tryEmit(msg)
           },
           onFailure = { err ->
             if (err is CancellationException) throw err
@@ -541,21 +574,39 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun uploadPasteUri(uri: Uri, description: String = "") {
+  fun uploadPasteUri(
+    uri: Uri,
+    description: String = "",
+    isPublic: Boolean = pasteLastPublic.value,
+    isDeadDrop: Boolean = pasteLastDeadDrop.value
+  ) {
     activeUploadJob?.cancel()
     activeUploadJob = viewModelScope.launch {
       _pasteUploadState.value = PasteUploadState.Uploading("file", 0.05f)
       try {
-        val result = pasteClient.uploadUri(app, uri, description) { progress ->
+        val result = pasteClient.uploadUri(
+          context = app,
+          uri = uri,
+          description = description,
+          isPublic = isPublic,
+          isDeadDrop = isDeadDrop
+        ) { progress ->
           _pasteUploadState.value = PasteUploadState.Uploading("media/file", progress)
         }
         result.fold(
           onSuccess = { entry ->
             repository.savePasteHistory(entry)
             _pasteUploadState.value = PasteUploadState.Idle
-            _uploadedPasteUrls.tryEmit(UploadedPasteInsertion(entry.url, entry.description))
+            _uploadedPasteUrls.tryEmit(
+              UploadedPasteInsertion(entry.url, entry.description, entry.isDeadDrop)
+            )
             val name = entry.description.ifBlank { entry.label }
-            _snackbarEvents.tryEmit("Uploaded $name — review & send")
+            val msg = if (entry.isDeadDrop) {
+              "Dead drop $name uploaded — opens once then deleted (avoid link previews)"
+            } else {
+              "Uploaded $name — review & send"
+            }
+            _snackbarEvents.tryEmit(msg)
           },
           onFailure = { err ->
             if (err is CancellationException) throw err
@@ -565,6 +616,26 @@ class IrcViewModel(application: Application) : AndroidViewModel(application) {
       } catch (_: CancellationException) {
         _pasteUploadState.value = PasteUploadState.Idle
       }
+    }
+  }
+
+  fun togglePasteEntryVisibility(entry: PasteHistoryEntity) {
+    val token = entry.deleteToken
+    if (entry.isDeadDrop || token.isNullOrBlank()) return
+    val targetPublic = !entry.isPublic
+    viewModelScope.launch {
+      val displayName = entry.description.ifBlank { entry.label }
+      val result = pasteClient.setPasteVisibility(entry.slug, token, targetPublic)
+      result.fold(
+        onSuccess = { updatedPublic ->
+          repository.updatePasteVisibility(entry.id, updatedPublic)
+          val label = if (updatedPublic) "public" else "unlisted"
+          _snackbarEvents.tryEmit("$displayName is now $label")
+        },
+        onFailure = { err ->
+          _snackbarEvents.tryEmit(err.message ?: "Failed to update visibility")
+        }
+      )
     }
   }
 

@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     IgnoreEntryEntity::class,
     PasteHistoryEntity::class
   ],
-  version = 6,
+  version = 7,
   exportSchema = false
 )
 abstract class ScuttleDatabase : RoomDatabase() {
@@ -137,6 +137,14 @@ abstract class ScuttleDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `paste_history` ADD COLUMN `isPublic` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `paste_history` ADD COLUMN `isDeadDrop` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE `paste_history` ADD COLUMN `expiresAt` TEXT NOT NULL DEFAULT ''")
+      }
+    }
+
     @Volatile
     private var INSTANCE: ScuttleDatabase? = null
 
@@ -152,7 +160,8 @@ abstract class ScuttleDatabase : RoomDatabase() {
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
-            MIGRATION_5_6
+            MIGRATION_5_6,
+            MIGRATION_6_7
           )
           .build()
           .also { INSTANCE = it }

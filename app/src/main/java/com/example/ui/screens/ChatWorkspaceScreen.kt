@@ -194,6 +194,8 @@ fun ChatWorkspaceScreen(
   bufferLoggingOverrides: Map<Pair<Long, String>, ChannelLoggingOverride>,
   ignoreEntries: List<IgnoreEntryEntity>,
   pasteHistory: List<PasteHistoryEntity>,
+  pasteLastPublic: Boolean,
+  pasteLastDeadDrop: Boolean,
   pasteUploadState: PasteUploadState,
   uploadedPasteUrls: SharedFlow<UploadedPasteInsertion>,
   settings: AppSettings,
@@ -210,8 +212,11 @@ fun ChatWorkspaceScreen(
   onSendWhois: (Long, String) -> Unit,
   onToggleIgnore: (Long, String) -> Unit,
   onSendMessage: (String) -> Unit,
-  onUploadPasteText: (content: String, language: String, description: String) -> Unit,
-  onUploadPasteUri: (uri: Uri, description: String) -> Unit,
+  onSetPasteVisibility: (Boolean) -> Unit,
+  onSetPasteDeadDrop: (Boolean) -> Unit,
+  onUploadPasteText: (content: String, language: String, description: String, isPublic: Boolean, isDeadDrop: Boolean) -> Unit,
+  onUploadPasteUri: (uri: Uri, description: String, isPublic: Boolean, isDeadDrop: Boolean) -> Unit,
+  onTogglePasteVisibility: (PasteHistoryEntity) -> Unit,
   onCancelPasteUpload: () -> Unit,
   onClearPasteError: () -> Unit,
   onDeletePasteEntry: (PasteHistoryEntity) -> Unit,
@@ -237,16 +242,20 @@ fun ChatWorkspaceScreen(
   var pasteSheetInitialText by remember { mutableStateOf("") }
   var pendingLongPasteText by remember { mutableStateOf<String?>(null) }
   var pendingPickerDescription by remember { mutableStateOf("") }
+  var pendingPickerIsPublic by remember { mutableStateOf(false) }
+  var pendingPickerIsDeadDrop by remember { mutableStateOf(false) }
   var replaceInputOnNextPasteUrl by remember { mutableStateOf(false) }
 
   val mediaPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia()
   ) { uri ->
     val capturedDescription = pendingPickerDescription
+    val capturedPublic = pendingPickerIsPublic
+    val capturedDeadDrop = pendingPickerIsDeadDrop
     pendingPickerDescription = ""
     if (uri != null) {
       replaceInputOnNextPasteUrl = false
-      onUploadPasteUri(uri, capturedDescription)
+      onUploadPasteUri(uri, capturedDescription, capturedPublic, capturedDeadDrop)
     }
   }
 
@@ -254,10 +263,12 @@ fun ChatWorkspaceScreen(
     contract = ActivityResultContracts.OpenDocument()
   ) { uri ->
     val capturedDescription = pendingPickerDescription
+    val capturedPublic = pendingPickerIsPublic
+    val capturedDeadDrop = pendingPickerIsDeadDrop
     pendingPickerDescription = ""
     if (uri != null) {
       replaceInputOnNextPasteUrl = false
-      onUploadPasteUri(uri, capturedDescription)
+      onUploadPasteUri(uri, capturedDescription, capturedPublic, capturedDeadDrop)
     }
   }
 
@@ -366,7 +377,7 @@ fun ChatWorkspaceScreen(
           val textToUpload = pendingLongPasteText ?: inputValue.text
           if (textToUpload.isNotBlank()) {
             replaceInputOnNextPasteUrl = true
-            onUploadPasteText(textToUpload, "", "")
+            onUploadPasteText(textToUpload, "", "", pasteLastPublic, pasteLastDeadDrop)
           }
         },
         onEditPendingLongPaste = {
@@ -408,7 +419,7 @@ fun ChatWorkspaceScreen(
               inputValue = TextFieldValue("")
               pendingLongPasteText = null
               replaceInputOnNextPasteUrl = false
-              onUploadPasteText(payload, "", "")
+              onUploadPasteText(payload, "", "", pasteLastPublic, pasteLastDeadDrop)
             }
           } else if (text.isNotBlank()) {
             val singleLineSafe = text.replace(Regex("""[\r\n]+"""), " ")
@@ -575,19 +586,28 @@ fun ChatWorkspaceScreen(
       initialText = pasteSheetInitialText,
       uploadState = pasteUploadState,
       pasteHistory = pasteHistory,
-      onPickMedia = { description ->
+      isPublicDefault = pasteLastPublic,
+      isDeadDropDefault = pasteLastDeadDrop,
+      onChangePublic = onSetPasteVisibility,
+      onChangeDeadDrop = onSetPasteDeadDrop,
+      onPickMedia = { description, isPublic, isDeadDrop ->
         pendingPickerDescription = description
+        pendingPickerIsPublic = isPublic
+        pendingPickerIsDeadDrop = isDeadDrop
         mediaPickerLauncher.launch(
           PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
         )
       },
-      onPickAnyFile = { description ->
+      onPickAnyFile = { description, isPublic, isDeadDrop ->
         pendingPickerDescription = description
+        pendingPickerIsPublic = isPublic
+        pendingPickerIsDeadDrop = isDeadDrop
         anyFilePickerLauncher.launch(arrayOf("*/*"))
       },
-      onUploadText = { content, lang, description ->
-        onUploadPasteText(content, lang, description)
+      onUploadText = { content, lang, description, isPublic, isDeadDrop ->
+        onUploadPasteText(content, lang, description, isPublic, isDeadDrop)
       },
+      onToggleVisibility = onTogglePasteVisibility,
       onCancelUpload = onCancelPasteUpload,
       onClearError = onClearPasteError,
       onInsertPaste = { url, description ->
